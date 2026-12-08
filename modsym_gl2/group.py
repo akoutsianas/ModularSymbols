@@ -1423,21 +1423,35 @@ class GammaG_class(CongruenceSubgroupBase):
         from .curve import canonical_model
         return canonical_model(self, names, transformation)
 
-    def hyperelliptic_model(self):
+    def hyperelliptic_model(self, transformation=False):
         r"""
         Return an equation of the modular curve `X_G`, if it is hyperelliptic.
 
         The determinants of `G` must be all units, and the genus must be at least
         two. See :func:`modsym_gl2.curve.hyperelliptic_model`.
 
+        INPUT:
+
+        - ``transformation`` -- boolean (default: ``False``); whether to return
+          also the cusp forms that belong to the coordinates
+
         EXAMPLES::
 
             sage: from modsym_gl2.all import *
-            sage: GammaG(Gamma0(37)).hyperelliptic_model()
+            sage: G = GammaG(Gamma0(37))
+            sage: G.hyperelliptic_model()
             Hyperelliptic Curve over Rational Field defined by y^2 + y = -x^6 - 3*x^5 - 6*x^4 - 7*x^3 - 5*x^2 - 2*x
+
+        The coordinate `x` is the quotient of two cusp forms::
+
+            sage: C, T = G.hyperelliptic_model(transformation=True)
+            sage: f = T * vector(CuspForms(G, 2).q_expansion_basis(7)); f
+            (q + q^3 - 2*q^4 + O(q^7), -q + q^2 + q^3 + q^5 - 3*q^6 + O(q^7))
+            sage: f[1] / f[0]
+            -1 + q + 2*q^2 - 3*q^3 + q^4 + 4*q^5 + O(q^6)
         """
         from .curve import hyperelliptic_model
-        return hyperelliptic_model(self)
+        return hyperelliptic_model(self, transformation)
 
     def _hecke_translates(self, n):
         r"""

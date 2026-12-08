@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from sage.all import GF, QQ, CyclotomicField, Gamma, matrix, polygen, prime_range, vector
-from test_curves import bad_primes, number_of_points
+from test_curves import bad_primes, hyperelliptic_model, number_of_points
 from test_trace_formula import trace
 
 from modsym_gl2.all import CuspForms, GammaG, Gamma_ns_plus, ModularSymbols
@@ -124,7 +124,7 @@ HYPERELLIPTIC_CURVES = [
 def test_hyperelliptic_curves(name, gens, points):
     level, genus = map(int, re.fullmatch("([0-9]+)[A-Z]+([0-9]+)", name).groups())
     G = GammaG(level, gens)
-    C = G.hyperelliptic_model()
+    C = hyperelliptic_model(G)
     assert C.genus() == G.genus() == genus
     # a modular curve has good reduction at the prime numbers that do not divide the level
     assert all(level % p == 0 for p in bad_primes(C))
@@ -165,7 +165,7 @@ def test_genus_two(N, gens):
     """
     G = GammaG(N, gens)
     assert (G.genus(), G.has_surjective_determinant()) == (2, True)
-    C = G.hyperelliptic_model()
+    C = hyperelliptic_model(G)
     assert all(N % p == 0 for p in bad_primes(C))
     M = ModularSymbols(G, 2, sign=1)
     V = M.cuspidal_submodule().free_module()

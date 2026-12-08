@@ -135,6 +135,24 @@ A curve of genus two, and a hyperelliptic curve of genus three::
     sage: GammaG(Gamma0(48)).hyperelliptic_model()
     Hyperelliptic Curve over Rational Field defined by y^2 + (x^4 + 1)*y = 3*x^4
 
+With the option ``transformation=True`` you also get a matrix T. Its rows contain the
+coefficients of cusp forms, with respect to the basis b₀, b₁, … that is returned by
+``q_expansion_basis``. For the canonical model, these cusp forms are the coordinates.
+Here x = 2b₀ + b₁ + b₂::
+
+    sage: X, T = Gamma_ns_plus(13).canonical_model('x,y,z', transformation=True); T
+    [ 2  1  1]
+    [-1  0  2]
+    [-2 -3  2]
+
+For a curve y² + h(x)y = f(x), they are the cusp forms f₀, f₁, … such that
+fᵢ dq/q = xⁱ dx/(2y + h(x)). So x = f₁/f₀, and here this is b₀/b₁::
+
+    sage: C, T = GammaG(Gamma0(48)).hyperelliptic_model(transformation=True); T
+    [0 1 0]
+    [1 0 0]
+    [0 0 1]
+
 
 What you should know
 --------------------

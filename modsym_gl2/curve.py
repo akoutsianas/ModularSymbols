@@ -82,6 +82,7 @@ from sage.combinat.integer_vector import IntegerVectors
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
 from sage.misc.functional import cyclotomic_polynomial
+from sage.modules.free_module_element import vector
 from sage.quadratic_forms.qfsolve import qfsolve
 from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.integer_ring import ZZ
@@ -446,7 +447,7 @@ def canonical_model(group, names='x', transformation=False):
     return (X, T.change_ring(QQ)) if transformation else X
 
 
-def hyperelliptic_model(group):
+def hyperelliptic_model(group, transformation=False):
     r"""
     Return an equation of the modular curve `X_G`, if it is hyperelliptic.
 
@@ -456,17 +457,32 @@ def hyperelliptic_model(group):
       determinants must be all units, its genus must be at least two, and the
       modular curve must be hyperelliptic
 
-    OUTPUT: a hyperelliptic curve over `\QQ`
+    - ``transformation`` -- boolean (default: ``False``); whether to return the
+      cusp forms that belong to the coordinates
+
+    OUTPUT: a hyperelliptic curve `y^2 + h(x) y = f(x)` over `\QQ`; if
+    ``transformation`` is ``True``, also a rational matrix; its row number `i`
+    contains the coefficients of a cusp form `f_i`, with respect to the basis given
+    by :meth:`~modsym_gl2.modular_forms.ModularFormsSpace_gammaG.q_expansion_basis`
+
+    These cusp forms belong to differentials on the hyperelliptic curve:
+
+    .. MATH::
+
+        f_i \frac{dq}{q} = \frac{x^i dx}{2y + h(x)}, \qquad i = 0, \ldots, g - 1.
+
+    So `x = \frac{f_1}{f_0}` and `2y + h(x) = \frac{q}{f_0} \frac{dx}{dq}`.
 
     ALGORITHM:
 
     The canonical map of a hyperelliptic curve of genus `g` is a map of degree two
-    to a curve of genus zero. We find two cusp forms `f_1, f_2` of weight two such
-    that `x = f_1/f_2` is a coordinate on this curve, and such that all cusp forms
-    are products of `f_2` and a polynomial in `x`, see :func:`_rational_coordinate`.
-    Then `y = \frac{dx}{f_2 dq/q}` is a function on the modular curve, and its
-    square is a polynomial in `x` of degree `2g + 1` or `2g + 2`. PARI finds a
-    minimal model with small coefficients.
+    to a curve of genus zero. We find a basis `f_0, \ldots, f_{g - 1}` of the cusp
+    forms of weight two such that `x = f_1/f_0` is a coordinate on this curve, and
+    `f_i = f_0 x^i` for all `i`, see :func:`_rational_coordinate`. Then `y =
+    \frac{dx}{f_0 dq/q}` is a function on the modular curve, and its square is a
+    polynomial in `x` of degree `2g + 1` or `2g + 2`. PARI finds a minimal model
+    with small coefficients, see :func:`_reduced_model`. This changes `x` and `y`,
+    and we change the basis in the same way.
 
     EXAMPLES:
 
@@ -500,6 +516,22 @@ def hyperelliptic_model(group):
         sage: GammaG(Gamma0(48)).hyperelliptic_model()
         Hyperelliptic Curve over Rational Field defined by y^2 + (x^4 + 1)*y = 3*x^4
 
+    The functions `x` and `y` on the modular curve `X_0(37)`::
+
+        sage: G = GammaG(Gamma0(37))
+        sage: C, T = G.hyperelliptic_model(transformation=True); C
+        Hyperelliptic Curve over Rational Field defined by y^2 + y = -x^6 - 3*x^5 - 6*x^4 - 7*x^3 - 5*x^2 - 2*x
+        sage: T
+        [ 1  0]
+        [ 0 -1]
+        sage: f0, f1 = T * vector(CuspForms(G, 2).q_expansion_basis(20))
+        sage: q = f0.parent().gen()
+        sage: f, h = C.hyperelliptic_polynomials()
+        sage: x = f1 / f0
+        sage: y = (q*x.derivative()/f0 - h(x)) / 2
+        sage: y^2 + h(x)*y == f(x)
+        True
+
     If the genus is odd, then the curve of genus zero can be a conic without rational
     points. In this case there is no equation `y^2 = f(x)`::
 
@@ -522,45 +554,104 @@ def hyperelliptic_model(group):
     S, g = _cusp_forms(group)
     if g < 2:
         raise ValueError(f"the genus of the modular curve must be at least 2, it is {g}")
-    T = matrix.identity(ZZ, g)
-    if g > 2:
-        quadrics = _relations(S, 2, PolynomialRing(QQ, 'x', g), T)
+    # the rows of T are the cusp forms f_0, f_1, ...
+    if g == 2:
+        T = matrix(QQ, [[0, 1], [1, 0]])
+    else:
+        quadrics = _relations(S, 2, PolynomialRing(QQ, 'x', g), matrix.identity(ZZ, g))
         if len(quadrics) != binomial(g - 1, 2):
             raise ValueError("the modular curve is not hyperelliptic")
         T = _rational_coordinate(quadrics)
     # The equation is equivalent to
-    #   (f_1'*f_2 - f_1*f_2')^2 * f_2^(2*g - 4) = P(f_1, f_2),
+    #   (f_0*f_1' - f_0'*f_1)^2 * f_0^(2*g - 4) = P(f_0, f_1),
     # where P is a homogeneous polynomial of degree d = 2*g + 2. Both sides are
     # sections of the d-th power of the canonical sheaf, see _relations.
     d = 2*g + 2
     prec = d*(2*g - 1) + 1
     A, N = _integral_basis(S, prec)
-    A = T * A
+    A = T.matrix_from_rows([0, 1]).change_ring(ZZ) * A
     phi = A.ncols() // prec
     derivatives = matrix(ZZ, [[(j // phi)*c for j, c in enumerate(row)] for row in A.rows()])
     products = PowerSeriesProducts(A.stack(derivatives), N)
     B = products.matrix(2)
     index = {e: i for i, e in enumerate(products.monomials(2))}
-    y = B[index[0, 1, 1, 0]] - B[index[1, 0, 0, 1]]
-    products = PowerSeriesProducts(matrix(ZZ, [y, A[1]]), N)
+    y = B[index[1, 0, 0, 1]] - B[index[0, 1, 1, 0]]
+    products = PowerSeriesProducts(matrix(ZZ, [y, A[0]]), N)
     left = products.matrix(d - 4)[products.monomials(d - 4).index((2, d - 6))]
     right = PowerSeriesProducts(A, N).matrix(d)
     relation, = integral_relations(matrix(ZZ, left).stack(right)).rows()
-    # this is the relation r_0*y^2 + r_1*x^d + r_2*x^(d-1) + ... = 0, where y was
-    # multiplied by a power of f_2
-    c = relation[0]
-    f = PolynomialRing(QQ, 'x')([-c*a for a in reversed(relation[1:])])
-    content = f.content_ideal().gen()
-    f /= (content.numerator() // content.numerator().squarefree_part())
-    model = pari(f).hyperellminimalmodel().hyperellred()
+    # This is the relation r*y^2 + c_0 + c_1*x + c_2*x^2 + ... = 0, where y was
+    # multiplied by a power of f_0. So (r*y)^2 is a polynomial with integral
+    # coefficients.
+    r, *c = relation
+    P, Q, M = _reduced_model(-r * PolynomialRing(QQ, 'x')(c))
+    C = HyperellipticCurve(P, Q)
+    if not transformation:
+        return C
+    # The cusp forms f_i/(2*r) belong to the differentials x^i*dx/(2*r*y).
+    T = M * T / (2*r)
+    # The sign depends on the choice of y.
+    if next(a for a in T.list() if a) < 0:
+        T = -T
+    return C, T
+
+
+def _reduced_model(f):
+    r"""
+    Return a minimal model with small coefficients of a hyperelliptic curve.
+
+    INPUT:
+
+    - ``f`` -- squarefree polynomial over `\QQ` with integral coefficients; the
+      hyperelliptic curve is `y^2 = f(x)`
+
+    OUTPUT:
+
+    - polynomials `P` and `Q`; the model is `y^2 + Q(x) y = P(x)`
+
+    - a rational matrix; its row number `i` contains the coefficients of the
+      differential `\frac{x^i dx}{2y + Q(x)}` of the model, with respect to the
+      differentials `\frac{x^j dx}{2y}` of the curve `y^2 = f(x)`
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _reduced_model
+        sage: R.<x> = QQ[]
+        sage: P, Q, M = _reduced_model(x^6 + 216*x^3 + 324)
+        sage: P, Q
+        (x^6 - 18*x^3 + 2, 1)
+        sage: M
+        [ 0 -2]
+        [ 6  0]
+
+    TESTS::
+
+        sage: for f in (9*(x + 5)^5 + 9, x^6 + 4*x + 1, 7*(3*x + 1)^7 - 7^9,
+        ....:           x^8 + 2^8*x + 2^16, 5*(x - 9)^10 + x^10):
+        ....:     P, Q, M = _reduced_model(f)
+        ....:     w = M * vector(x^i for i in range(M.ncols()))
+        ....:     u = w[1] / w[0]
+        ....:     assert all(w[i] == w[0] * u^i for i in range(len(w)))
+        ....:     assert (4*P + Q^2)(u) == 4*f * (u.derivative() / w[0])^2
+    """
+    # Let (x, y) be a point on the model. The corresponding point (X, Y) on the curve
+    # Y^2 = f(X) is given by
+    #   X = (a*x + b)/(c*x + d),   2*Y = e*(2*y + Q(x))/(c*x + d)^(g + 1).
+    reduction = pari('C -> my(m, n); C = hyperellminimalmodel(C, &m); C = hyperellred(C, &n); '
+                     '[C, m[1]*n[1], m[2]*n[2]]')
+    (P, Q), e, m = reduction(f)
+    a, b, c, d = matrix(QQ, m.sage()).list()
+    g = (f.degree() - 1) // 2
     R = f.parent()
-    return HyperellipticCurve(R(model[0]), R(model[1]))
+    X = R.gen()
+    M = matrix(QQ, [((d*X - b)**i * (a - c*X)**(g - 1 - i)).padded_list(g) for i in range(g)])
+    return R(P), R(Q), QQ(e) / (a*d - b*c)**g * M
 
 
 def _rational_coordinate(quadrics):
     r"""
-    Return two linear forms whose quotient is a coordinate on a rational normal
-    curve.
+    Return linear forms that belong to the powers of a coordinate on a rational
+    normal curve.
 
     INPUT:
 
@@ -568,9 +659,9 @@ def _rational_coordinate(quadrics):
       of those that vanish on a curve of genus zero and degree `g - 1` in the
       projective space of dimension `g - 1`
 
-    OUTPUT: an integral matrix with two rows; the rows contain the coefficients of
-    linear forms `f_1` and `f_2` such that, on the curve, all linear forms are
-    products of `f_2` and a polynomial in `f_1/f_2`
+    OUTPUT: a rational matrix; its rows contain the coefficients of linear forms
+    `f_0, \ldots, f_{g - 1}` such that `x = f_1/f_0` is a coordinate on the curve,
+    and `f_i = f_0 x^i` for all `i`; the first two rows are integral
 
     ALGORITHM:
 
@@ -581,16 +672,18 @@ def _rational_coordinate(quadrics):
     `\mathrm{tr}(A^2) = 0` in this Lie algebra defines a conic, and it describes
     the nilpotent matrices, which belong to the translations `t \mapsto t + cs` for
     the different choices of `t`. Such a matrix gives a coordinate that is defined
-    over `\QQ`: the derivative of `f_2` is zero and the derivative of `f_1` is a
-    multiple of `f_2`.
+    over `\QQ`: the derivative of `f_0` is zero and the derivative of `f_1` is a
+    multiple of `f_0`. Then we use the equation `f_0 f_{i + 1} = f_1 f_i`.
 
     EXAMPLES::
 
         sage: from modsym_gl2.curve import _rational_coordinate
         sage: R.<x,y,z,w> = QQ[]
         sage: _rational_coordinate([x*z - y^2, x*w - y*z, y*w - z^2])
-        [0 0 1 0]
         [0 0 0 1]
+        [0 0 1 0]
+        [0 1 0 0]
+        [1 0 0 0]
 
     A conic without rational points::
 
@@ -611,12 +704,10 @@ def _rational_coordinate(quadrics):
         ....:     quadrics = matrix([x[:-1], x[1:]]).minors(2)
         ....:     U = random_matrix(ZZ, g, algorithm='unimodular')
         ....:     T = _rational_coordinate([f(*(U*vector(x))) for f in quadrics])
-        ....:     f1, f2 = T * U^-1 * vector(R.gen()^i for i in range(g))
-        ....:     a = f2.roots()
-        ....:     assert a == [] and f2 in QQ or a[0][1] == f2.degree()
-        ....:     u = f1 / f2
+        ....:     f = T * U^-1 * vector(R.gen()^i for i in range(g))
+        ....:     u = f[1] / f[0]
         ....:     assert max(u.numerator().degree(), u.denominator().degree()) == 1
-        ....:     assert a == [] and f2 in QQ or f2.degree() == g - 1 and u.denominator().degree() == 1
+        ....:     assert all(f[i] == f[0] * u^i for i in range(g))
     """
     R = quadrics[0].parent()
     x = R.gens()
@@ -640,11 +731,17 @@ def _rational_coordinate(quadrics):
         raise ValueError("the modular curve is hyperelliptic, but it has no equation "
                          "y^2 = f(x) with rational coefficients")
     A = sum(c * B for c, B in zip(v, algebra))
-    f2 = A.left_kernel().basis_matrix()
-    for f1 in (A**2).left_kernel().basis():
-        T = matrix(QQ, [f1]).stack(f2)
-        if T.rank() == 2:
-            return matrix(ZZ, [f.denominator() * f for f in T.rows()])
+    f0 = A.left_kernel().basis_matrix()
+    f1 = next(f for f in (A**2).left_kernel().basis() if f0.stack(f).rank() == 2)
+    T = matrix(QQ, [f.denominator() * f for f in f0.stack(f1).rows()])
+    X = vector(R, x)
+    f0, f1 = T * X
+    B = coefficients([f0 * y for y in x] + list(quadrics))
+    for i in range(2, g):
+        # f_0*f_i - f_1*f_(i-1) is a linear combination of the quadrics
+        c = B.solve_left(coefficients([f1 * (T[-1] * X)]))
+        T = T.stack(c.matrix_from_columns(range(g)))
+    return T
 
 
 def _cusp_forms(group):
@@ -673,8 +770,10 @@ def _cusp_forms(group):
 
 def _integral_basis(S, prec):
     r"""
-    Return the Fourier coefficients of the basis of a space of modular forms,
-    multiplied by the common denominator.
+    Return the Fourier coefficients of the basis of a space of modular forms.
+
+    They are integral, see
+    :meth:`~modsym_gl2.modular_forms.ModularFormsSpace_gammaG._basis`.
 
     OUTPUT:
 
@@ -700,7 +799,7 @@ def _integral_basis(S, prec):
         phi = A.ncols() // prec
         A = A.matrix_from_columns(range(0, A.ncols(), phi))
         N = ZZ(1)
-    return A._clear_denom()[0], N
+    return A.change_ring(ZZ), N
 
 
 def _relations(S, d, R, T):

@@ -149,12 +149,42 @@ def test_fermat_quartic():
     assert f(x, (z - y)/2, z + y) == x**4 + y**4 - z**4
 
 
+def hyperelliptic_model(G):
+    """
+    Return the hyperelliptic model of a modular curve, and check the cusp forms that
+    belong to its coordinates.
+    """
+    C, T = G.hyperelliptic_model(transformation=True)
+    check_transformation(G, C, T)
+    return C
+
+
+def check_transformation(G, C, T):
+    """
+    Check that w_i*dq/q = x^i*dx/(2*y + h(x)) on the curve y^2 + h(x)*y = f(x), where w_i
+    is the cusp form that is given by the row number i of T.
+    """
+    assert T.det() != 0
+    g = G.genus()
+    d = 2*g + 2
+    # this precision is sufficient for a proof, see modsym_gl2.curve._relations
+    w = T * vector(CuspForms(G, 2).q_expansion_basis(d*(2*g - 1) + 1))
+    assert all(w[0]*w[i + 1] == w[1]*w[i] for i in range(g - 1))
+    # x = w_1/w_0 and 2*y + h(x) = z/w_0^3
+    q = w[0].parent().gen()
+    z = q * (w[0]*w[1].derivative() - w[0].derivative()*w[1])
+    f, h = C.hyperelliptic_polynomials()
+    F = 4*f + h**2
+    assert z**2 * w[0]**(d - 6) == sum(F[i] * w[1]**i * w[0]**(d - i) for i in range(d + 1))
+
+
 @pytest.mark.parametrize("G", [Gamma_ns_plus(16), Gamma_ns_plus(7).intersection(Gamma0(2)),
                                GammaG(Gamma0(22)), GammaG(Gamma0(23)), GammaG(Gamma0(26)), GammaG(Gamma0(28)),
                                GammaG(Gamma0(37)), GammaG(Gamma0(50)), GammaG(Gamma1(13)), GammaG(Gamma1(16)),
                                GammaG(Gamma1(18))], ids=str)
 def test_genus_two(G):
-    C = G.hyperelliptic_model()
+    C = hyperelliptic_model(G)
+    assert C == G.hyperelliptic_model()
     S = ModularSymbols(G, 2, sign=1).cuspidal_submodule()
     assert C.genus() == 2
     for p in (3, 5, 7, 11, 13, 17):
@@ -188,7 +218,7 @@ def test_hyperelliptic(N):
         return
     with pytest.raises(ValueError, match="hyperelliptic"):
         G.canonical_model()
-    C = G.hyperelliptic_model()
+    C = hyperelliptic_model(G)
     assert C.genus() == G.genus()
     # a modular curve has good reduction at the prime numbers that do not divide the level
     assert all(N % p == 0 for p in bad_primes(C))

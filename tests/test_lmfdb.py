@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from isomorphisms import isomorphism
 from sage.all import QQ, NumberField, PolynomialRing, kronecker, prime_range
+from test_curves import hyperelliptic_model
 
 from modsym_gl2.all import GammaG, ModularSymbols
 
@@ -95,7 +96,7 @@ def test_newforms(curve):
 def equations(G, hyperelliptic):
     "Return equations of our curve."
     if hyperelliptic:
-        P, Q = G.hyperelliptic_model().hyperelliptic_polynomials()
+        P, Q = hyperelliptic_model(G).hyperelliptic_polynomials()
         R = PolynomialRing(QQ, "x,z")
         x, z = R.gens()
         d = 2*G.genus() + 2
