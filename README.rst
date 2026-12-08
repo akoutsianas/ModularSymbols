@@ -12,7 +12,10 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G.
+- equations for the modular curve X_G;
+
+- Heegner points on X_G, and divisors that generate a subgroup of finite index of J(ℚ),
+  where J is the Jacobian of X_G.
 
 Sage itself can work with modular symbols and modular forms for the groups Γ₀(N),
 Γ₁(N) and Γ_H(N) only.
@@ -154,6 +157,39 @@ fᵢ dq/q = xⁱ dx/(2y + h(x)). So x = f₁/f₀, and here this is b₀/b₁::
     [0 0 1]
 
 
+Jacobians
+---------
+
+Let J be the Jacobian of X_G. If the analytic ranks of the newforms that belong to X_G are
+zero or one, then the rank of J(ℚ) is known, and Heegner points generate a subgroup of
+finite index. This is the modular curve X_{D₁₀}(11) of `arXiv:2501.17602
+<https://arxiv.org/abs/2501.17602>`_, its genus is six::
+
+    sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+    sage: G.mordell_weil_rank()
+    1
+    sage: G.mordell_weil_subgroup()
+    [{(0 : -a - 3 : -1 : 0 : a + 4 : 1) | a^2 - a - 19 = 0} - {(1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) | a^2 - a + 3 = 0}]
+
+The result is a list of divisors of degree zero. Their classes in J(ℚ) are linearly
+independent, and their number is the rank. Here the only divisor is the difference of two
+closed points of degree two: each of them consists of a point with coordinates in a
+quadratic field, and of its conjugate. The coordinates are those of ``canonical_model``, or
+of ``hyperelliptic_model`` if the curve is hyperelliptic. The first closed point is a
+Heegner point of discriminant -7, and the second one consists of cusps::
+
+    sage: E, = G.mordell_weil_subgroup()
+    sage: for n, P in E:
+    ....:     print(n, P.point(), P.field().discriminant(), P.discriminant())
+    1 (0 : -a - 3 : -1 : 0 : a + 4 : 1) 77 -7
+    -1 (1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) -11 0
+
+This method returns the Heegner points of a given discriminant::
+
+    sage: G.heegner_points(-8)
+    [{(2 : 2 : 1/2*a - 1 : 1 : 0 : 0) | a^2 - 22 = 0}]
+
+
 What you should know
 --------------------
 
@@ -193,6 +229,12 @@ What you should know
   equations are not always minimal. There are no equations for curves of genus zero and
   one.
 
+- For Heegner points and for J(ℚ), the genus must be at least two. The newforms of analytic
+  rank one must have the trivial character. The method ``mordell_weil_subgroup`` tries the
+  Heegner points whose discriminants are at least -400. If they are not sufficient, then it
+  raises an error, and you can use the option ``bound`` to try more of them. If it returns a
+  result, then it is proved that the divisors are linearly independent.
+
 - Some methods of Sage make no sense for a general group, for example
   ``new_submodule``. They raise an error.
 
@@ -214,6 +256,7 @@ and with modular curves and newforms in the `LMFDB <https://www.lmfdb.org>`_. Th
 computations with modular symbols and with Fourier expansions are independent of each
 other, and their Hecke operators are compared for many groups. The numbers of points of
 the modular curves modulo prime numbers are compared with the traces of Hecke operators.
+The divisors on modular curves are compared with the function fields of Sage.
 
 
 Files
@@ -236,6 +279,12 @@ Files
 
 ``curve.py``
     equations for modular curves
+
+``heegner.py``
+    Heegner points
+
+``jacobian.py``, ``mordell_weil.py``
+    Jacobians of modular curves, modulo prime numbers and over ℚ
 
 ``gl2zn.py``, ``coset_table.py``, ``manin_symbols.py``, ``boundary.py``, ``eisenstein.py``
     used by the other files

@@ -596,6 +596,51 @@ def hyperelliptic_model(group, transformation=False):
     return C, T
 
 
+def model(group):
+    r"""
+    Return the canonical model or the hyperelliptic model of a modular curve.
+
+    INPUT:
+
+    - ``group`` -- a group, see :func:`~modsym_gl2.group.GammaG`; its determinants must
+      be all units, and its genus must be at least two
+
+    OUTPUT:
+
+    - the model that is returned by :func:`hyperelliptic_model` if the modular curve is
+      hyperelliptic, and the one that is returned by :func:`canonical_model` otherwise
+
+    - the rational matrix that is returned by these functions
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.curve import model
+        sage: model(GammaG(Gamma0(43)))[0]
+        Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+          4*x0^4 + 3*x0^3*x1 + 2*x0^2*x1^2 + x0*x1^3 + 3*x0^3*x2 + x0*x1^2*x2 - x1^3*x2 + 2*x0^2*x2^2 + x0*x1*x2^2 - x1^2*x2^2 + x0*x2^3 - x1*x2^3
+
+    A hyperelliptic curve of genus three::
+
+        sage: model(GammaG(Gamma0(35)))[0]
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^4 + x^2 + 1)*y = x^7 - 2*x^6 + x^5 - 3*x^4 - x^3 - 2*x^2 - x
+
+    TESTS::
+
+        sage: model(Gamma_ns_plus(11))
+        Traceback (most recent call last):
+        ...
+        ValueError: the genus of the modular curve must be at least 2, it is 1
+    """
+    if _cusp_forms(group)[1] > 2:
+        try:
+            return canonical_model(group, transformation=True)
+        except ValueError:
+            # the modular curve is hyperelliptic
+            pass
+    return hyperelliptic_model(group, transformation=True)
+
+
 def _reduced_model(f):
     r"""
     Return a minimal model with small coefficients of a hyperelliptic curve.

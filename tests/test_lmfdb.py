@@ -93,6 +93,32 @@ def test_newforms(curve):
     assert not missing
 
 
+def rank(curve):
+    "Return the rank of the Jacobian, according to the LMFDB."
+    result = 0
+    for name, multiplicity in curve["newforms"].items():
+        f = NEWFORMS[name]
+        result += multiplicity * (len(f["field"]) - 1) * f["analytic_rank"]
+    return result
+
+
+@pytest.mark.parametrize("curve", CURVES, ids=label)
+def test_rank(curve):
+    assert group(curve).mordell_weil_rank() == rank(curve)
+
+
+# the other curves need more time
+@pytest.mark.parametrize("curve", [C for C in CURVES if rank(C) and int(C["label"].split(".")[0]) <= 25], ids=label)
+def test_mordell_weil_subgroup(curve):
+    divisors = group(curve).mordell_weil_subgroup()
+    assert len(divisors) == rank(curve)
+    for E in divisors:
+        assert sum(n * P.degree() for n, P in E) == 0
+        for _, P in E:
+            # this raises an error if the point is not on the curve
+            P.point()
+
+
 def equations(G, hyperelliptic):
     "Return equations of our curve."
     if hyperelliptic:

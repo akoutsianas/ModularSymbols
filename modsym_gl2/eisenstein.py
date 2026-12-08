@@ -295,20 +295,25 @@ class _EisensteinTable(SageObject):
                 columns.append(i*n)
             rows, columns = np.concatenate(rows), np.concatenate(columns)
             A = csr_matrix((np.ones(len(rows), dtype=np.int64), (rows, columns)), shape=(N*N, P))
-            step = 2**22 // P + 1
-            F = [A @ powers[np.outer(np.arange(P), np.arange(j, min(j + step, R))) % L] % ell
-                 for j in range(0, R, step)]
-            F = np.concatenate(F, axis=1).reshape(N, N, R)
-            # multiply by the roots of unity
-            F = F.transpose(1, 0, 2).reshape(N, N*R)
-            F = matmul_mod(zpowers[np.outer(b, b) % N], F, ell)
-            F = F.reshape(N, N, R).transpose(1, 0, 2)
-            E += 2*N*(F - F[-b % N][:, -b % N])
+            # E can be large. So we compute only some columns at a time.
+            step = 2**22 // max(P, N*N) + 1
+            for j in range(0, R, step):
+                F = A @ powers[np.outer(np.arange(P), np.arange(j, min(j + step, R))) % L] % ell
+                # multiply by the roots of unity
+                F = F.reshape(N, N, -1).transpose(1, 0, 2).reshape(N, -1)
+                F = matmul_mod(zpowers[np.outer(b, b) % N], F, ell)
+                F = F.reshape(N, N, -1).transpose(1, 0, 2)
+                E[:, :, j:j + step] += 2*N*(F - F[-b % N][:, -b % N])
+        E %= ell
         self.ell = ell
         self.z = int(zpowers[1])
-        self.values = E.reshape(N*N, R) % ell
-        e = np.outer(np.arange(R), np.arange(prec)) * m
-        self.interpolation = powers[-e % L] * pow(R, -1, ell) % ell
+        self.values = E.reshape(N*N, R)
+        # compute the rows of this matrix one after the other, for the same reason
+        self.interpolation = np.empty((R, prec), dtype=np.int64)
+        e = np.arange(prec) * m
+        powers = powers * pow(R, -1, ell) % ell
+        for i in range(R):
+            self.interpolation[i] = powers[-i*e % L]
 
 
 class EisensteinTraces(SageObject):
@@ -638,6 +643,7 @@ class EisensteinTraces(SageObject):
         bound = 2*self._bound(prec, h) + 1
         residues, modulus, below = None, 1, MAX_PRIME
         while modulus < bound:
+            table = None
             table = _EisensteinTable(N, self._k, h, prec, below)
             ell = below = table.ell
             # the matrix that gives the coefficients with respect to the basis of

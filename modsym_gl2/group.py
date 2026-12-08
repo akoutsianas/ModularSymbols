@@ -1453,6 +1453,234 @@ class GammaG_class(CongruenceSubgroupBase):
         from .curve import hyperelliptic_model
         return hyperelliptic_model(self, transformation)
 
+    @cached_method
+    def _model(self):
+        r"""
+        Return a model of the modular curve `X_G`.
+
+        OUTPUT: the canonical model and the matrix that are returned by
+        :meth:`canonical_model`, or the hyperelliptic curve and the matrix that are
+        returned by :meth:`hyperelliptic_model`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(37))._model()
+            (
+            Hyperelliptic Curve over Rational Field defined by y^2 + y = -x^6 - 3*x^5 - 6*x^4 - 7*x^3 - 5*x^2 - 2*x,
+            <BLANKLINE>
+            [ 1  0]
+            [ 0 -1]
+            )
+        """
+        from .curve import model
+        return model(self)
+
+    ###########################################################################
+    # the Jacobian of the modular curve
+    ###########################################################################
+
+    @cached_method
+    def _cuspidal_symbols(self):
+        r"""
+        Return the cuspidal modular symbols of weight two and sign one.
+
+        They have the same dimension as the space of cusp forms of weight two.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns_plus(13)._cuspidal_symbols()
+            Modular Symbols subspace of dimension 3 of Modular Symbols space of dimension 8 for Congruence Subgroup Gamma_ns+(13) of weight 2 with sign 1 over Rational Field
+        """
+        return self.modular_symbols(sign=1).cuspidal_submodule()
+
+    @cached_method
+    def _heegner(self):
+        r"""
+        Return the object that computes Heegner points.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns_plus(13)._heegner()
+            Heegner points on the modular curve of Congruence Subgroup Gamma_ns+(13)
+        """
+        from .heegner import HeegnerPoints
+        return HeegnerPoints(self)
+
+    @cached_method
+    def _mordell_weil(self):
+        r"""
+        Return the Mordell-Weil group of the Jacobian of the modular curve.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns_plus(13)._mordell_weil()
+            Mordell-Weil group of the Jacobian of the modular curve of Congruence Subgroup Gamma_ns+(13)
+        """
+        from .mordell_weil import MordellWeilGroup
+        return MordellWeilGroup(self)
+
+    def heegner_points(self, D, max_degree=None):
+        r"""
+        Return the Heegner points of discriminant ``D`` on the modular curve `X_G`.
+
+        These are the points with complex multiplication by the imaginary quadratic
+        order of discriminant ``D``. The determinants of `G` must be all units, and
+        the genus must be at least two. See :mod:`modsym_gl2.heegner`.
+
+        INPUT:
+
+        - ``D`` -- negative integer; the discriminant
+
+        - ``max_degree`` -- integer; the maximal degree of the closed points. The
+          default is `2h`, where `h` is the class number of the order.
+
+        OUTPUT: a list of closed points. A closed point consists of a point and of
+        its conjugates. The coordinates belong to the model that is returned by
+        :meth:`canonical_model`, or by :meth:`hyperelliptic_model` if the curve is
+        hyperelliptic.
+
+        EXAMPLES:
+
+        Two conjugate points on a curve of genus six::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.heegner_points(-8)
+            [{(2 : 2 : 1/2*a - 1 : 1 : 0 : 0) | a^2 - 22 = 0}]
+            sage: P, = G.heegner_points(-8)
+            sage: P.degree()
+            2
+            sage: P.field()
+            Number Field in a with defining polynomial x^2 - 22
+            sage: P.point() in G.canonical_model().change_ring(P.field())
+            True
+
+        The discriminant `-3`::
+
+            sage: G.heegner_points(-3)
+            []
+            sage: [P.degree() for P in G.heegner_points(-3, max_degree=8)]
+            [4, 4, 4, 4, 4, 8, 8, 8]
+
+        A rational point on a hyperelliptic curve::
+
+            sage: Gamma_sp_plus(11).heegner_points(-7)
+            [(1 : -3 : 1)]
+        """
+        return self._heegner().closed_points(D, max_degree)
+
+    def mordell_weil_rank(self):
+        r"""
+        Return the rank of `J(\QQ)`, where `J` is the Jacobian of the modular curve
+        `X_G`.
+
+        The determinants of `G` must be all units. The analytic ranks of the newforms
+        that belong to `X_G` must be at most one, and the newforms of analytic rank
+        one must have the trivial character. Then the rank of `J(\QQ)` is known by the
+        theorems of Gross, Zagier, Kolyvagin, Logachev and Kato, see
+        :mod:`modsym_gl2.mordell_weil`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.mordell_weil_rank()
+            1
+
+        It is the sum of the dimensions of the simple parts that belong to newforms of
+        analytic rank one::
+
+            sage: S = ModularSymbols(G, 2, sign=1).cuspidal_submodule()
+            sage: [(A.dimension(), A.newform().analytic_rank()) for A in S.decomposition()]
+            [(1, 0), (1, 1), (1, 0), (1, 0), (2, 0)]
+
+        TESTS::
+
+            sage: GammaG(7, [[-1, 0, 0, -1]]).mordell_weil_rank()
+            Traceback (most recent call last):
+            ...
+            ValueError: the determinants of G must be all units modulo the level
+        """
+        return self._mordell_weil().rank()
+
+    def mordell_weil_subgroup(self, bound=400, max_degree=None):
+        r"""
+        Return divisors that generate a subgroup of finite index of `J(\QQ)`, where
+        `J` is the Jacobian of the modular curve `X_G`.
+
+        The divisors have degree zero. They are linear combinations of Heegner points
+        and cusps. The conditions of the method :meth:`mordell_weil_rank` must be
+        satisfied, and the genus must be at least two.
+
+        INPUT:
+
+        - ``bound`` -- integer (default: `400`); the maximal absolute value of the
+          discriminants of the Heegner points
+
+        - ``max_degree`` -- integer; the maximal degree of the closed points (default:
+          no bound)
+
+        OUTPUT: a list of formal sums of closed points, see :meth:`heegner_points`. It
+        is proved that their classes in `J(\QQ)` are linearly independent. Their number
+        is the rank of `J(\QQ)`.
+
+        An error is raised if there are not enough Heegner points. See
+        :mod:`modsym_gl2.mordell_weil`.
+
+        EXAMPLES:
+
+        A curve of genus six, whose Jacobian has rank one. The divisor is the
+        difference of two closed points of degree two::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: L = G.mordell_weil_subgroup(); L
+            [{(0 : -a - 3 : -1 : 0 : a + 4 : 1) | a^2 - a - 19 = 0} - {(1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) | a^2 - a + 3 = 0}]
+
+        The coordinates are the ones of the canonical model. The first closed point is
+        a Heegner point of discriminant `-7`, and the second one consists of two
+        cusps::
+
+            sage: X = G.canonical_model()
+            sage: for n, P in L[0]:
+            ....:     print(n, P.point(), P.point() in X.change_ring(P.field()), P.discriminant())
+            1 (0 : -a - 3 : -1 : 0 : a + 4 : 1) True -7
+            -1 (1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) True 0
+
+        The modular curve `X_{\mathrm{ns}}^+(13)`, whose Jacobian has rank three::
+
+            sage: Gamma_ns_plus(13).mordell_weil_subgroup()
+            [(0 : 1 : 0) - (1 : 1 : 0), (0 : 1 : 1) - (1 : 1 : 0), (0 : 0 : 1) - (1 : 1 : 0)]
+
+        Two hyperelliptic curves::
+
+            sage: Gamma_sp_plus(11).mordell_weil_subgroup()
+            [(1 : -3 : 1) - (1 : -1 : 0)]
+            sage: GammaG(Gamma0(37)).mordell_weil_subgroup()
+            [{(3*a - 2 : -15 : 1) | a^2 - a + 1 = 0} - 2*(-1 : 0 : 1)]
+
+        If the rank is zero, then there are no divisors::
+
+            sage: GammaG(Gamma0(23)).mordell_weil_subgroup()
+            []
+
+        TESTS::
+
+            sage: Gamma_ns_plus(11).mordell_weil_subgroup()
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+        """
+        return self._mordell_weil().subgroup(bound, max_degree)
+
+    ###########################################################################
+    # Hecke operators
+    ###########################################################################
+
     def _hecke_translates(self, n):
         r"""
         Return the matrices `n^{-1} \delta_n g` modulo the level of
