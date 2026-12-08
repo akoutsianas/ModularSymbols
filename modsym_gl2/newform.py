@@ -26,6 +26,8 @@ to the elliptic curve 121b1::
     sage: E = EllipticCurve('121b1')
     sage: all(E.ap(p) == S.eigenvalue(p) for p in prime_range(50) if p != 11)
     True
+    sage: S.newform().analytic_rank()
+    1
 
 ALGORITHM:
 
@@ -49,7 +51,9 @@ only need one row of the matrix of each operator `T_p`.
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
+from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
+from sage.misc.cachefunc import cached_method
 from sage.misc.verbose import verbose
 from sage.modular.arithgroup.congroup_gamma0 import Gamma0_constructor as Gamma0
 from sage.modular.dims import dimension_new_cusp_forms
@@ -57,10 +61,169 @@ from sage.modular.dirichlet import DirichletGroup
 from sage.modular.modform.constructor import CuspForms
 from sage.modular.modform.element import Newform
 from sage.modular.modsym.modsym import ModularSymbols as SageModularSymbols
+from sage.rings.complex_mpfr import ComplexField
 from sage.rings.fast_arith import prime_range
+from sage.rings.integer_ring import ZZ
 from sage.rings.number_field.number_field import CyclotomicField
 from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.rational_field import QQ
+from sage.rings.real_mpfr import RealField
+
+# The precision in bits for the values of L-functions.
+PRECISION = 128
+
+
+class Newform_gammaG(Newform):
+    r"""
+    A newform that has the same Hecke eigenvalues as a cusp form on `\Gamma_G`.
+
+    This class should not be used directly, use
+    :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`. It has all methods
+    of the newforms of Sage, and in addition the method :meth:`analytic_rank`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: f = ModularSymbols(Gamma_ns_plus(11), 2).cuspidal_submodule().newform(); f
+        q - q^3 - 2*q^4 - 3*q^5 + O(q^6)
+        sage: f.abelian_variety()
+        Newform abelian subvariety 121b of dimension 1 of J0(121)
+        sage: f.analytic_rank()
+        1
+
+    TESTS::
+
+        sage: f in Newforms(121, 2, names='a')
+        True
+        sage: g = loads(dumps(f))
+        sage: g == f, g.analytic_rank()
+        (True, 1)
+    """
+    @cached_method
+    def analytic_rank(self, embedding=0):
+        r"""
+        Return the analytic rank of this newform.
+
+        This is the order of vanishing of the `L`-function `L(f, s)` of the newform
+        `f` at the point `s = k/2`, where `k` is the weight. It is computed
+        numerically, see :func:`analytic_rank`.
+
+        INPUT:
+
+        - ``embedding`` -- integer (default: `0`); the number of an embedding of the
+          field of coefficients into the complex numbers
+
+        EXAMPLES:
+
+        The modular curve 11.132.6.b.1 in the LMFDB has genus six. One of its newforms
+        has rank one, and the other ones have rank zero::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: S = ModularSymbols(G, 2, sign=1).cuspidal_submodule()
+            sage: for A in S.decomposition():
+            ....:     f = A.newform()
+            ....:     print(f.level(), f.analytic_rank(), f)
+            121 0 q - q^2 + 2*q^3 - q^4 + q^5 + O(q^6)
+            121 1 q - q^3 - 2*q^4 - 3*q^5 + O(q^6)
+            121 0 q + q^2 + 2*q^3 - q^4 + q^5 + O(q^6)
+            121 0 q + 2*q^2 - q^3 + 2*q^4 + q^5 + O(q^6)
+            11 0 q - 2*q^2 - q^3 + 2*q^4 + q^5 + O(q^6)
+
+        The Jacobian of the modular curve `X_{\mathrm{ns}}^+(13)` has analytic rank
+        three. The newform has three conjugates, and each of them has rank one::
+
+            sage: f = ModularSymbols(Gamma_ns_plus(13), 2).cuspidal_submodule().newform()
+            sage: f.base_ring().degree()
+            3
+            sage: [f.analytic_rank(i) for i in range(3)]
+            [1, 1, 1]
+        """
+        return analytic_rank(self, embedding)
+
+
+def analytic_rank(f, embedding=0):
+    r"""
+    Return the analytic rank of a newform.
+
+    This is the order of vanishing of the `L`-function `L(f, s)` at the point
+    `s = k/2`, where `k` is the weight of `f`.
+
+    INPUT:
+
+    - ``f`` -- a newform of this package or of Sage
+
+    - ``embedding`` -- integer (default: `0`); the number of an embedding of the field
+      of coefficients into the complex numbers. One expects that the rank does not
+      depend on the embedding.
+
+    OUTPUT: integer
+
+    ALGORITHM:
+
+    PARI computes the derivatives of `L(f, s)` at `s = k/2`, and the result is the
+    order of the first one that is not zero. A number is considered to be zero if its
+    absolute value is less than `2^{-64}`. If the character of `f` is trivial, then the
+    sign in the functional equation tells whether the rank is even or odd.
+
+    So the analytic rank is not larger than the result. It is equal to the result if
+    this is `0`, or if it is `1` and the character is trivial. In the other cases this
+    is not proved.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import analytic_rank
+        sage: [analytic_rank(f) for f in Newforms(389, 2, names='a')]
+        [2, 1, 1, 1, 0]
+
+    A character of order six::
+
+        sage: chi = (DirichletGroup(61).gen()^10).minimize_base_ring()
+        sage: [analytic_rank(f) for f in Newforms(chi, 2, names='a')]
+        [1, 0]
+
+    TESTS:
+
+    The weight is odd, and the coefficients are rational numbers::
+
+        sage: analytic_rank(Newforms(Gamma1(7), 3)[0])
+        0
+
+    The method ``lseries`` of Sage does not work for this newform::
+
+        sage: chi = DirichletGroup(100, QQ)([1, -1])
+        sage: f, = Newforms(chi, 2, names='a')
+        sage: [analytic_rank(f, i) for i in range(2)]
+        [0, 0]
+
+    A modular form that is not a newform::
+
+        sage: analytic_rank(CuspForms(37, 2).basis()[1])
+        Traceback (most recent call last):
+        ...
+        ValueError: the functional equation is not satisfied
+    """
+    real = f.character().is_trivial()
+    for i in range(1, 8):
+        # If the degree of the field of coefficients is large, then many bits can get
+        # lost when the coefficients are embedded into the complex numbers. In this
+        # case the functional equation is wrong, and we need a higher precision.
+        precision = 2**i * PRECISION
+        C = RealField(precision) if real else ComplexField(precision)
+        phi = f.base_ring().embeddings(C)[embedding]
+
+        def coefficients(n):
+            a = f.q_expansion(int(n) + 1)
+            return [phi(a[m]) for m in range(1, int(n) + 1)]
+
+        # PARI needs the coefficients, those of the dual L-function (0 means that they
+        # are the same, 1 means that they are conjugate), the Gamma factors, the weight,
+        # the level, and the sign in the functional equation (0 means that PARI must
+        # find it).
+        L = pari.lfuncreate([coefficients, 0 if real else 1, [0, 1], f.weight(), f.level(), 0])
+        if L.lfuncheckfeq(precision=PRECISION) < -PRECISION // 2:
+            return ZZ(L.lfunorderzero(precision=PRECISION))
+    raise ValueError("the functional equation is not satisfied")
 
 
 def cyclotomic_character(E):
@@ -219,7 +382,7 @@ def newform_of_eigensystem(E, names='a', proof=True):
         verbose(f"looking for newforms of level {L}")
         A = _component(E, g, group, primes)
         if A is not None:
-            return Newform(CuspForms(group, k), A, names, check=False)
+            return Newform_gammaG(CuspForms(group, k), A, names, check=False)
     raise RuntimeError("the newform could not be found")
 
 

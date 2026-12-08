@@ -1,0 +1,139 @@
+"""
+Compare with the modular curves and the newforms in the LMFDB, https://www.lmfdb.org
+
+The data are in the file lmfdb.json. There are ten curves of each genus from two to five.
+Their groups are not conjugate to Gamma0(N), Gamma1(N) or Gamma(N).
+"""
+
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from isomorphisms import isomorphism
+from sage.all import QQ, NumberField, PolynomialRing, kronecker, prime_range
+
+from modsym_gl2.all import GammaG, ModularSymbols
+
+with open(Path(__file__).parent / "lmfdb.json") as file:
+    DATA = json.load(file)
+CURVES = DATA["curves"]
+NEWFORMS = DATA["newforms"]
+
+
+def label(curve):
+    return curve["label"]
+
+
+def group(curve):
+    # the LMFDB uses another convention
+    return GammaG(int(curve["label"].split(".")[0]), curve["generators"]).transpose()
+
+
+@pytest.mark.parametrize("curve", CURVES, ids=label)
+def test_invariants(curve):
+    G = group(curve)
+    level, _, genus = curve["label"].split(".")[:3]
+    assert G.level() == int(level)
+    assert G.genus() == int(genus)
+    assert G.index() == curve["index"]
+    assert G.nu2() == curve["nu2"]
+    assert G.nu3() == curve["nu3"]
+    assert Counter(G.cusp_width(c) for c in G.cusps()) == {w: n for w, n in curve["widths"]}
+    assert G.has_surjective_determinant()
+
+
+def coefficients(name):
+    "Return the Fourier coefficients of a newform of the LMFDB."
+    an = NEWFORMS[name]["an"]
+    f = PolynomialRing(QQ, "x")(NEWFORMS[name]["field"])
+    if f.degree() == 1:
+        return QQ, an
+    K = NumberField(f, "nu")
+    return K, [K(a) for a in an]
+
+
+def same(K, a, L, b):
+    "Return whether there is an isomorphism of number fields that maps the list a to the list b."
+    if K.degree() != L.absolute_degree():
+        return False
+    if K is QQ:
+        return a == b
+    if L.is_relative():
+        F = L.absolute_field("t")
+        b = [F.structure()[1](x) for x in b]
+        L = F
+    return any([s(x) for x in a] == b for s in K.embeddings(L))
+
+
+@pytest.mark.parametrize("curve", CURVES, ids=label)
+def test_newforms(curve):
+    G = group(curve)
+    missing = dict(curve["newforms"])
+    for A in ModularSymbols(G, 2, sign=1).cuspidal_submodule().decomposition():
+        E = A.eigensystem()
+        f = A.newform("a", proof=False)
+        chi = f.character()
+        for name, multiplicity in missing.items():
+            if (f.level() == int(name.split(".")[0]) and [chi.order(), chi.conductor()] == NEWFORMS[name]["character"]
+                    and E.multiplicity() == multiplicity):
+                K, an = coefficients(name)
+                # the Fourier expansion of the newform
+                q = f.q_expansion(len(an) + 1)
+                if same(K, an, f.hecke_eigenvalue_field(), [q[n] for n in range(1, len(an) + 1)]):
+                    break
+        else:
+            raise AssertionError(f"the newform {f} is not in the LMFDB")
+        # the eigenvalues of the Hecke operators for the group G
+        primes = [p for p in prime_range(len(an)) if G.level() % p]
+        assert same(K, [an[p - 1] for p in primes], E.field(), [E.eigenvalue(p) for p in primes])
+        assert f.analytic_rank() == NEWFORMS[name]["analytic_rank"]
+        del missing[name]
+    assert not missing
+
+
+def equations(G, hyperelliptic):
+    "Return equations of our curve."
+    if hyperelliptic:
+        P, Q = G.hyperelliptic_model().hyperelliptic_polynomials()
+        R = PolynomialRing(QQ, "x,z")
+        x, z = R.gens()
+        d = 2*G.genus() + 2
+        return [sum(c * x**i * z**(d - i) for i, c in enumerate(4*P + Q**2))]
+    return list(G.canonical_model("x").defining_polynomials())
+
+
+def lmfdb_equations(curve):
+    "Return equations of the curve in the LMFDB."
+    if curve["hyperelliptic"]:
+        # y^2 + h*y + f = 0
+        R = PolynomialRing(QQ, "x,y,z")
+        x, y, z = R.gens()
+        F = R(curve["equations"][0])
+        assert F.coefficient(y**2) == 1 and F.degree(y) == 2
+        h, f = F.coefficient({y: 1}), F.coefficient({y: 0})
+        S = PolynomialRing(QQ, "x,z")
+        return [S((h**2 - 4*f)(S.gen(0), 0, S.gen(1)))]
+    g = int(curve["label"].split(".")[2])
+    R = PolynomialRing(QQ, ["x", "y", "z", "w", "t"][:g])
+    return [R(f) for f in curve["equations"]]
+
+
+@pytest.mark.parametrize("curve", CURVES + DATA["transposed"], ids=label)
+def test_equations(curve):
+    G = group(curve)
+    assert isomorphism(equations(G, curve["hyperelliptic"]), lmfdb_equations(curve), G.level()) is not None
+
+
+@pytest.mark.parametrize("curve", DATA["transposed"], ids=label)
+def test_transpose(curve):
+    # for these curves the convention makes a difference
+    G = group(curve).transpose()
+    X, Y = equations(G, curve["hyperelliptic"]), lmfdb_equations(curve)
+    assert isomorphism(X, Y, G.level()) is None
+    # but the numbers of points modulo p are the same
+    if curve["hyperelliptic"]:
+        for p in prime_range(3, 60):
+            if G.level() % p:
+                points = [(1, 0)] + [(a, 1) for a in range(p)]
+                assert sum(kronecker(X[0](*P), p) for P in points) == sum(kronecker(Y[0](*P), p) for P in points)

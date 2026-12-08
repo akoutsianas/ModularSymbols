@@ -1,0 +1,242 @@
+modsym_gl2: modular symbols for subgroups of GL₂(ℤ/N)
+======================================================
+
+.. linkall
+
+This is a package for `SageMath <https://www.sagemath.org>`_. Let G be a subgroup
+of GL₂(ℤ/N), and let Γ_G be the group of all matrices in SL₂(ℤ) whose reduction
+modulo N is in G. The package computes
+
+- the modular symbols of weight k ≥ 2 on Γ_G, with Hecke operators, the
+  decomposition into simple parts, and the newforms that belong to these parts;
+
+- Fourier expansions of the modular forms and of the cusp forms on Γ_G;
+
+- equations for the modular curve X_G.
+
+Sage itself can work with modular symbols and modular forms for the groups Γ₀(N),
+Γ₁(N) and Γ_H(N) only.
+
+The computation of modular symbols follows a paper of Eran Assaf [A]_. The Fourier
+expansions are computed without modular symbols, as in a paper of David Zywina
+[Z]_.
+
+
+Installation
+------------
+
+You need Sage, and nothing else. The package has been tested with Sage 10.10. To
+try it without installing anything, set the environment variable ``PYTHONPATH`` to
+the folder that contains this file::
+
+    $ PYTHONPATH=/path/to/this/folder sage
+
+To install it into Sage::
+
+    $ sage -pip install --no-build-isolation /path/to/this/folder
+
+
+Groups
+------
+
+The following line also replaces the functions ``ModularSymbols``, ``ModularForms``
+and ``CuspForms`` of Sage. The new functions accept the groups of this package, and
+everything that they accepted before::
+
+    sage: from modsym_gl2.all import *
+
+A group is given by N and by generators of G. This is the group of matrices modulo
+13 whose image in PGL₂ is isomorphic to the symmetric group S₄::
+
+    sage: G = GammaG(13, [[2, 0, 0, 2], [2, 0, 0, 3], [0, -1, 1, 0], [1, 1, -1, 1]])
+    sage: G.index(), G.genus(), G.ncusps()
+    (91, 3, 7)
+
+Some groups have names: ``Gamma_ns(N)`` and ``Gamma_ns_plus(N)`` are the non-split
+Cartan subgroup and its normaliser, ``Gamma_sp(N)`` and ``Gamma_sp_plus(N)`` are the
+split ones, and ``Gamma_S4(p)`` is the group above. The groups of Sage can be used,
+and groups can be intersected::
+
+    sage: G == Gamma_S4(13)
+    True
+    sage: GammaG(Gamma0(11))
+    Congruence Subgroup Gamma0(11)
+    sage: Gamma_ns_plus(7).intersection(Gamma0(2)).genus()
+    2
+
+
+Modular symbols
+---------------
+
+The methods have the same names as for the groups of Sage::
+
+    sage: M = ModularSymbols(Gamma_ns_plus(13), 2)
+    sage: S = M.cuspidal_submodule(); S
+    Modular Symbols subspace of dimension 6 of Modular Symbols space of dimension 11 for Congruence Subgroup Gamma_ns+(13) of weight 2 with sign 0 over Rational Field
+    sage: M([0, 1/7])
+    -(-1,1;5,-6) + (-1,0;5,-1)
+    sage: S.hecke_polynomial(2).factor()
+    (x^3 + 2*x^2 - x - 1)^2
+
+There is one simple part, and it belongs to a newform of level 169::
+
+    sage: A, = S.decomposition()
+    sage: f = A.newform('a'); f
+    q + a*q^2 + (-a^2 - 2*a)*q^3 + (a^2 - 2)*q^4 + (a^2 + 2*a - 2)*q^5 + O(q^6)
+    sage: f.level()
+    169
+
+The analytic rank of a newform is computed numerically::
+
+    sage: f.analytic_rank()
+    1
+
+The Hecke operators T_n are defined if n is prime to N. For the prime numbers that
+divide N, and for maps between the spaces for different groups, one can use any
+double coset, and the degeneracy maps::
+
+    sage: U = ModularSymbols(Gamma_ns(5), 4).double_coset_operator([1, 0, 0, 5])
+    sage: U.charpoly().factor()
+    (x - 630) * (x - 126) * (x + 30)^2 * x^4 * (x^2 + 252*x + 77380)
+    sage: f = ModularSymbols(Gamma_ns(11)).degeneracy_map(Gamma_ns_plus(11))
+    sage: f.domain().dimension(), f.codomain().dimension()
+    (17, 6)
+
+
+Modular forms
+-------------
+
+The Fourier expansions are power series in q = exp(2πiτ/h), where h is the width of
+the cusp infinity. In general their coefficients are in a cyclotomic field::
+
+    sage: S = CuspForms(Gamma_ns(8), 2)
+    sage: S.q_expansion_basis(10)
+    [(-zeta8 + 1)*q + 2*zeta8^3*q^2 + (2*zeta8 + 2)*q^5 + (3*zeta8 - 3)*q^9 + O(q^10)]
+    sage: S.period()
+    8
+
+The forms in this basis are defined over ℚ, as differentials on the modular curve, if
+the determinants of the elements of G are all units modulo N.
+
+
+Modular curves
+--------------
+
+The canonical model of a curve of genus at least three::
+
+    sage: Gamma_ns_plus(13).canonical_model('x,y,z')
+    Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+    x^3*y - x*y^3 + 2*x^3*z - 2*x^2*y*z + 2*x*y^2*z - y^3*z + y^2*z^2 - x*z^3
+
+A curve of genus two, and a hyperelliptic curve of genus three::
+
+    sage: Gamma_ns_plus(16).hyperelliptic_model()
+    Hyperelliptic Curve over Rational Field defined by y^2 = x^6 - 3*x^4 + x^2 + 1
+    sage: GammaG(Gamma0(48)).hyperelliptic_model()
+    Hyperelliptic Curve over Rational Field defined by y^2 + (x^4 + 1)*y = 3*x^4
+
+
+What you should know
+--------------------
+
+- The Hecke operators depend on G, and not only on Γ_G. The operator T_n is defined
+  by the integral matrices of determinant n whose reduction modulo N is in G. So it
+  exists if n modulo N is the determinant of an element of G. These two groups G have
+  the same Γ_G::
+
+    sage: G = GammaG(7, [[1, 0, 0, 3], [-1, 0, 0, -1]])
+    sage: H = GammaG(7, [[1, 4, 2, 6], [-1, 0, 0, -1]])
+    sage: [CuspForms(X, 2).hecke_polynomial(2).factor() for X in (G, H)]
+    [(x - 1) * (x^2 + x + 1), (x - 1)^3]
+
+- For the groups Γ₀(N), Γ₁(N), Γ_H(N) and Γ(N), the group G is chosen such that the
+  Hecke operators are the usual ones. For any other subgroup of SL₂(ℤ) that is given
+  without G, there are only the operators T_n for n = 1 modulo N.
+
+- The modular symbols of sign 1 or -1 exist only if G has an element of determinant
+  -1. They are faster, so use ``sign=1`` if you only need eigenvalues.
+
+- The weight must be at least two.
+
+- If you take G from the LMFDB, use the transposes of the matrices. Suppose that an
+  element of the Galois group maps a basis P, Q of the N-torsion points of an elliptic
+  curve to aP + bQ, cP + dQ. In this package, (a, b) and (c, d) are the rows of a matrix
+  in G. In the LMFDB they are the columns. This makes no difference for X_G if G contains
+  all scalar matrices. Otherwise the curves can be different over ℚ. The curve 8.96.3.h.1
+  of the LMFDB is the first one of these::
+
+    sage: G = GammaG(8, [[1, 0, 0, 5], [1, 0, 0, 7], [3, 4, 0, 3], [5, 4, 0, 5]])
+    sage: [X.hyperelliptic_model() for X in (G.transpose(), G)]
+    [Hyperelliptic Curve over Rational Field defined by y^2 = x^8 - 1,
+     Hyperelliptic Curve over Rational Field defined by y^2 + x^4*y = -4]
+
+- For newforms and for equations, the determinants of the elements of G must be all
+  units modulo N. The canonical model is not defined for hyperelliptic curves, and its
+  equations are not always minimal. There are no equations for curves of genus zero and
+  one.
+
+- Some methods of Sage make no sense for a general group, for example
+  ``new_submodule``. They raise an error.
+
+
+Tests
+-----
+
+The examples in the documentation and in this file::
+
+    $ PYTHONPATH=$PWD sage -t modsym_gl2 README.rst
+
+More tests, which take some minutes and need ``pytest``::
+
+    $ sage -python -m pytest
+
+They compare the results with those of Sage for the groups Γ₀(N), Γ₁(N) and Γ_H(N),
+with the trace formula, with the literature, with examples that Assaf computed in Magma,
+and with modular curves and newforms in the `LMFDB <https://www.lmfdb.org>`_. The
+computations with modular symbols and with Fourier expansions are independent of each
+other, and their Hecke operators are compared for many groups. The numbers of points of
+the modular curves modulo prime numbers are compared with the traces of Hecke operators.
+
+
+Files
+-----
+
+``group.py``, ``catalog.py``
+    the groups
+
+``ambient.py``, ``subspace.py``, ``space.py``
+    spaces of modular symbols
+
+``eigensystem.py``, ``newform.py``
+    systems of Hecke eigenvalues, and their newforms
+
+``double_coset.py``
+    double cosets and degeneracy maps
+
+``modular_forms.py``
+    Fourier expansions
+
+``curve.py``
+    equations for modular curves
+
+``gl2zn.py``, ``coset_table.py``, ``manin_symbols.py``, ``boundary.py``, ``eisenstein.py``
+    used by the other files
+
+
+References
+----------
+
+.. [A] E. Assaf, *Computing classical modular forms for arbitrary congruence
+   subgroups*, in: Arithmetic Geometry, Number Theory, and Computation, Springer, 2021,
+   `arXiv:2002.07212 <https://arxiv.org/abs/2002.07212>`_.
+
+.. [Z] D. Zywina, *Explicit open images for elliptic curves over ℚ*,
+   `arXiv:2206.14959 <https://arxiv.org/abs/2206.14959>`_.
+
+
+License
+-------
+
+GNU General Public License, version 2 or any later version, see the file ``LICENSE``.
+The file ``tests/lmfdb.json`` contains data from the LMFDB. Its license is `CC BY-SA 4.0
+<https://creativecommons.org/licenses/by-sa/4.0/>`_.

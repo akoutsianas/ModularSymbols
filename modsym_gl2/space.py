@@ -990,11 +990,13 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
         - ``proof`` -- boolean (default: ``True``); if it is ``False``, then
           only a few eigenvalues are compared
 
-        OUTPUT: a newform in Sage, whose level is a divisor of `N^2`; its
-        coefficients `a_n` for `n` prime to the level `N` of `G` are the
-        eigenvalues of `T_n` on this space
+        OUTPUT: a newform, whose level is a divisor of `N^2`; its coefficients
+        `a_n` for `n` prime to the level `N` of `G` are the eigenvalues of `T_n`
+        on this space
 
-        See :mod:`modsym_gl2.newform` for the algorithm.
+        It has all methods of the newforms of Sage, and in addition the method
+        :meth:`~modsym_gl2.newform.Newform_gammaG.analytic_rank`. See
+        :mod:`modsym_gl2.newform` for the algorithm.
 
         EXAMPLES::
 
@@ -1006,6 +1008,8 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
             289 q - q^2 - q^4 + 2*q^5 + O(q^6)
             289 q + a*q^2 + (-a - 1)*q^3 + (-a + 1)*q^4 + a*q^5 + O(q^6)
             289 q + a*q^2 + (-a^2 + 1)*q^3 + (a^2 - 2)*q^4 + (-a - 2)*q^5 + O(q^6)
+            sage: [A.newform().analytic_rank() for A in S.decomposition()]
+            [1, 1, 1]
 
         The newform can have a character::
 
