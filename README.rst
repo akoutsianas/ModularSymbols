@@ -12,7 +12,7 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G;
+- equations for the modular curve X_G, and its map to the j-line;
 
 - Heegner points on X_G, and divisors that generate a subgroup of finite index of J(ℚ),
   where J is the Jacobian of X_G.
@@ -156,6 +156,22 @@ fᵢ dq/q = xⁱ dx/(2y + h(x)). So x = f₁/f₀, and here this is b₀/b₁::
     [1 0 0]
     [0 0 1]
 
+The map from X_G to the j-line uses the same coordinates. The curve X_ns⁺(16) has two
+rational points that do not belong to elliptic curves with complex multiplication, see
+[RZ]_::
+
+    sage: G = Gamma_ns_plus(16)
+    sage: j = G.j_map()
+    sage: for P in G.hyperelliptic_model().rational_points(bound=30):
+    ....:     if j(P) not in cm_j_invariants(QQ):
+    ....:         print(P, factor(j(P)))
+    (-1/3 : -28/27 : 1) -1 * 2^18 * 3 * 5^3 * 13^3 * 17^-16 * 41^3 * 107^3
+    (1/3 : -28/27 : 1) -1 * 2^21 * 3^3 * 5^3 * 7 * 13^3 * 23^3 * 41^3 * 79^-16 * 179^3 * 409^3
+
+The map is j = 1728E₄³/(E₄³ - E₆²), where E₄ and E₆ are the Eisenstein series of weights
+four and six. The method ``j.eisenstein_series()`` returns them as rational functions of the
+coordinates. The formulas are proved by comparing enough Fourier coefficients.
+
 
 Jacobians
 ---------
@@ -229,11 +245,12 @@ What you should know
   equations are not always minimal. There are no equations for curves of genus zero and
   one.
 
-- For Heegner points and for J(ℚ), the genus must be at least two. The newforms of analytic
-  rank one must have the trivial character. The method ``mordell_weil_subgroup`` tries the
-  Heegner points whose discriminants are at least -400. If they are not sufficient, then it
-  raises an error, and you can use the option ``bound`` to try more of them. If it returns a
-  result, then it is proved that the divisors are linearly independent.
+- For the map to the j-line, for Heegner points and for J(ℚ), the genus must be at least
+  two. The newforms of analytic rank one must have the trivial character. The method
+  ``mordell_weil_subgroup`` tries the Heegner points whose discriminants are at least -400.
+  If they are not sufficient, then it raises an error, and you can use the option ``bound``
+  to try more of them. If it returns a result, then it is proved that the divisors are
+  linearly independent.
 
 - Some methods of Sage make no sense for a general group, for example
   ``new_submodule``. They raise an error.
@@ -256,7 +273,10 @@ and with modular curves and newforms in the `LMFDB <https://www.lmfdb.org>`_. Th
 computations with modular symbols and with Fourier expansions are independent of each
 other, and their Hecke operators are compared for many groups. The numbers of points of
 the modular curves modulo prime numbers are compared with the traces of Hecke operators.
-The divisors on modular curves are compared with the function fields of Sage.
+The divisors on modular curves are compared with the function fields of Sage. The
+j-invariants of the points modulo prime numbers are compared with the action of Frobenius
+on torsion points of elliptic curves, those of Heegner points with Hilbert class
+polynomials, and those of the points of low degree in the LMFDB with the values there.
 
 
 Files
@@ -280,6 +300,9 @@ Files
 ``curve.py``
     equations for modular curves
 
+``j_map.py``
+    the map from a modular curve to the j-line
+
 ``heegner.py``
     Heegner points
 
@@ -297,6 +320,9 @@ References
    subgroups*, in: Arithmetic Geometry, Number Theory, and Computation, Springer, 2021,
    `arXiv:2002.07212 <https://arxiv.org/abs/2002.07212>`_.
 
+.. [RZ] J. Rouse, D. Zureick-Brown, *Elliptic curves over ℚ and 2-adic images of Galois*,
+   Research in Number Theory 1 (2015), `arXiv:1402.5997 <https://arxiv.org/abs/1402.5997>`_.
+
 .. [Z] D. Zywina, *Explicit open images for elliptic curves over ℚ*,
    `arXiv:2206.14959 <https://arxiv.org/abs/2206.14959>`_.
 
@@ -305,5 +331,5 @@ License
 -------
 
 GNU General Public License, version 2 or any later version, see the file ``LICENSE``.
-The file ``tests/lmfdb.json`` contains data from the LMFDB. Its license is `CC BY-SA 4.0
-<https://creativecommons.org/licenses/by-sa/4.0/>`_.
+The files ``tests/lmfdb.json`` and ``tests/lmfdb_points.json`` contain data from the LMFDB.
+Their license is `CC BY-SA 4.0 <https://creativecommons.org/licenses/by-sa/4.0/>`_.

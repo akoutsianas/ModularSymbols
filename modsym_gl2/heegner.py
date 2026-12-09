@@ -35,6 +35,13 @@ A Heegner point of degree two. The class number of the order is two::
     sage: P, = G.heegner_points(-15); P
     {(2*a - 3 : a - 1 : 1) | a^2 - a - 1 = 0}
 
+Its `j`-invariant is a zero of the Hilbert class polynomial, see
+:meth:`~modsym_gl2.group.GammaG_class.j_map`::
+
+    sage: j = G.j_map()
+    sage: j(P), hilbert_class_polynomial(-15)(j(P))
+    (85995*a - 138510, 0)
+
 A modular curve of genus six. It has no rational points, but points that are defined over
 quadratic fields::
 

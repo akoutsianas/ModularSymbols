@@ -1476,6 +1476,61 @@ class GammaG_class(CongruenceSubgroupBase):
         from .curve import model
         return model(self)
 
+    @cached_method
+    def j_map(self, names='x'):
+        r"""
+        Return the map from the modular curve `X_G` to the `j`-line.
+
+        It maps a point of the modular curve to the `j`-invariant of the elliptic curve that
+        belongs to this point. The determinants of `G` must be all units, and the genus must
+        be at least two. See :mod:`modsym_gl2.j_map`.
+
+        INPUT:
+
+        - ``names`` -- string (default: ``'x'``); the names of the coordinates, if the curve
+          is not hyperelliptic
+
+        OUTPUT: a map that can be evaluated at points of the model that is returned by
+        :meth:`canonical_model` or :meth:`hyperelliptic_model`
+
+        EXAMPLES:
+
+        A rational point of the modular curve `X_{S_4}(13)`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_S4(13)
+            sage: j = G.j_map(); j
+            Map from the modular curve of Congruence Subgroup Gamma_S4(13) to the j-line
+            sage: P = G.canonical_model()([0, 1, 0])
+            sage: j(P)
+            11225615440/1594323
+            sage: j(P).factor()
+            2^4 * 3^-13 * 5 * 13^4 * 17^3
+
+        The map is `j = \frac{1728 E_4^3}{E_4^3 - E_6^2}`, where `E_4` and `E_6` are Eisenstein
+        series. They are rational functions of the coordinates::
+
+            sage: E4, E6 = G.j_map('x,y,z').eisenstein_series()
+            sage: E4.numerator().degree(), E4.denominator().degree()
+            (10, 8)
+            sage: e4, e6 = E4(0, 1, 0), E6(0, 1, 0)
+            sage: 1728 * e4^3 / (e4^3 - e6^2)
+            11225615440/1594323
+
+        TESTS::
+
+            sage: Gamma_ns_plus(11).j_map()
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+            sage: GammaG(7, [[-1, 0, 0, -1]]).j_map()
+            Traceback (most recent call last):
+            ...
+            ValueError: the determinants of G must be all units modulo the level
+        """
+        from .j_map import JMap
+        return JMap(self, names)
+
     ###########################################################################
     # the Jacobian of the modular curve
     ###########################################################################

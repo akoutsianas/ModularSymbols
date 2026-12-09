@@ -194,6 +194,22 @@ class PowerSeriesProducts:
         n = self._prec * self._size
         return (matrix(ZZ, self._prec, self._size, f.padded_list(n)) * self._reduction).list()
 
+    def _multiply(self, f, g):
+        r"""
+        Return the product of two power series that are represented by polynomials.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.curve import PowerSeriesProducts
+            sage: P = PowerSeriesProducts(matrix(ZZ, [[1, 2, 3, 4, 5, 6, 7, 8]]), 5)
+            sage: f = P._pack([0, 0, 0, 1, 0, 0, 0, 0]); f
+            x^3
+            sage: P._multiply(f, P._pack([0, 1, 0, 0, 0, 0, 1, 0]))
+            x^7 - x^3 - x^2 - x - 1
+        """
+        f = f.multiplication_trunc(g, self._prec * self._size)
+        return self._pack(self._unpack(f))
+
     def monomials(self, d):
         r"""
         Return the exponents of the monomials of degree ``d``.
@@ -221,15 +237,13 @@ class PowerSeriesProducts:
         """
         if d not in self._forms:
             lower = self._products(d - 1)
-            n = self._prec * self._size
             result = {}
             for e in self.monomials(d):
                 # divide by the last variable
                 i = max(i for i in range(self._dimension) if e[i])
                 x = tuple(int(j == i) for j in range(self._dimension))
                 e1 = tuple(a - b for a, b in zip(e, x))
-                f = lower[e1].multiplication_trunc(self._forms[1][x], n)
-                result[e] = self._pack(self._unpack(f))
+                result[e] = self._multiply(lower[e1], self._forms[1][x])
             self._forms[d] = result
         return self._forms[d]
 
