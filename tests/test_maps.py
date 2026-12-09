@@ -5,15 +5,23 @@ The maps must not change the j-invariants of points, neither modulo prime number
 Heegner points, and they must map Heegner points to Heegner points with the same
 discriminant. The inverse images of the rational points of X_sp+(11) are compared with the
 quadratic points of X_D10(11) in the paper arXiv:2501.17602.
+
+The Atkin-Lehner involutions w_Q change the j-invariants: j(P) and j(w_Q(P)) are the
+j-invariants of elliptic curves that are related by a cyclic isogeny of degree Q. They are
+compared with the Atkin-Lehner operators on modular symbols. The quotients of modular curves
+by groups of automorphisms are checked by counting points modulo prime numbers: the traces of
+Frobenius are the traces of the Hecke operators on the invariant cusp forms.
 """
 
 import pytest
-from sage.all import Gamma0, Gamma1
+from sage.all import GF, ZZ, Gamma0, Gamma1, Infinity, ModularSymbols, PolynomialRing, prime_range
+from sage.schemes.elliptic_curves.mod_poly import classical_modular_polynomial
 from test_j_map import points_modulo_p
 from test_mordell_weil import D10, paper_points
 
 from modsym_gl2.all import GammaG, Gamma_ns, Gamma_ns_plus, Gamma_sp_plus
 from modsym_gl2.gl2zn import gl2_inv, gl2_mul
+from modsym_gl2.maps import atkin_lehner_matrix
 
 
 # A conjugate c^(-1) H c of the normaliser H of the non-split Cartan subgroup modulo 13. The
@@ -147,3 +155,144 @@ def test_errors():
         GammaG(Gamma0(22)).map_to(Gamma0(11))
     with pytest.raises(ValueError, match="not on the modular curve"):
         D10.map_to(Gamma_sp_plus(11)).inverse_image([1, 2, 3])
+
+
+# The Atkin-Lehner involutions: the group G, the number Q, and primes p
+ATKIN_LEHNER = {
+    "X0(37), w_37": (GammaG(Gamma0(37)), 37, [3, 5, 7]),
+    "X0(46), w_2": (GammaG(Gamma0(46)), 2, [3, 5, 7]),
+    "X0(46), w_23": (GammaG(Gamma0(46)), 23, [3, 5, 7]),
+    "X0(46), w_46": (GammaG(Gamma0(46)), 46, [3, 5]),
+    "X0(67), w_67": (GammaG(Gamma0(67)), 67, [3, 5, 7]),
+    "X0(74), w_37": (GammaG(Gamma0(74)), 37, [3, 5]),
+    "B(13) x ns+(4)": (GammaG(Gamma0(13)).intersection(Gamma_ns_plus(4)), 13, [5, 7, 11]),
+    "B(7) x ns+(5)": (GammaG(Gamma0(7)).intersection(Gamma_ns_plus(5)), 7, [11, 13]),
+}
+
+
+@pytest.mark.parametrize("name", list(ATKIN_LEHNER))
+def test_atkin_lehner(name):
+    G, Q, primes = ATKIN_LEHNER[name]
+    w = G.atkin_lehner_involution(Q)
+    assert w.cusp_forms()**2 == 1
+    assert w.degree() == 1 and w.codomain() == w.domain()
+    # W is congruent to (0, *; 0, 0) modulo Q
+    W = w.matrix()
+    assert W.det() == Q and W[0, 0] % Q == W[1, 0] % Q == W[1, 1] % Q == 0
+    j = G.j_map()
+    Phi = PolynomialRing(ZZ, "X,Y")(classical_modular_polynomial(Q)) if ZZ(Q).is_prime() else None
+    for p in primes:
+        for P in points_modulo_p(w.domain(), p):
+            wP = w._image(P)
+            assert w._image(wP) == w._normalized(P)
+            a, b = j(P), j(wP)
+            if Infinity in (a, b):
+                # w_Q maps cusps to cusps
+                assert a == b
+            elif Phi is not None:
+                assert Phi(a, b) == 0
+
+
+def test_atkin_lehner_traces():
+    "The traces agree with those of Sage, and w_2 w_23 = w_46 on X_0(46)."
+    for N, Qs in ((37, [37]), (46, [2, 23, 46]), (67, [67]), (74, [2, 37, 74])):
+        G = GammaG(Gamma0(N))
+        S = ModularSymbols(Gamma0(N), 2, sign=1).cuspidal_subspace()
+        for Q in Qs:
+            A = G.atkin_lehner_involution(Q).cusp_forms()
+            assert A.trace() == S.atkin_lehner_operator(Q).matrix().trace()
+    G = GammaG(Gamma0(46))
+    A = {Q: G.atkin_lehner_involution(Q).cusp_forms() for Q in (2, 23, 46)}
+    assert A[2] * A[23] == A[23] * A[2] == A[46]
+
+
+# The quotients of X_0(N) by Atkin-Lehner involutions: N and the numbers Q
+QUOTIENTS = {
+    "X0+(67)": (67, [67]),
+    "X0+(97)": (97, [97]),
+    "X0(46)/w_2": (46, [2]),
+    "X0(46)/w_46": (46, [46]),
+    "X0*(85)": (85, [5, 17]),
+}
+
+
+@pytest.mark.parametrize("name", list(QUOTIENTS))
+def test_quotient_point_counts(name):
+    N, Qs = QUOTIENTS[name]
+    pi = GammaG(Gamma0(N)).quotient_map(Qs)
+    assert pi.degree() == 2**len(Qs)
+    C = pi.codomain()
+    # the projection onto the invariant cusp forms
+    S = ModularSymbols(Gamma0(N), 2, sign=1).cuspidal_subspace()
+    P = S.hecke_matrix(1)
+    for Q in Qs:
+        P = P * (1 + S.atkin_lehner_operator(Q).matrix()) / 2
+    assert P.trace() == pi.cusp_forms().nrows()
+    for p in prime_range(3, 30):
+        if N % p:
+            if hasattr(C, "hyperelliptic_polynomials"):
+                n = C.change_ring(GF(p)).count_points(1)[0]
+            else:
+                n = len(points_modulo_p(C, p))
+            assert n == p + 1 - (S.hecke_matrix(p) * P).trace()
+
+
+@pytest.mark.parametrize("name", list(QUOTIENTS))
+def test_quotient_fibres(name):
+    N, Qs = QUOTIENTS[name]
+    G = GammaG(Gamma0(N))
+    pi = G.quotient_map(Qs)
+    automorphisms = pi.automorphisms()
+    # the quotient map is invariant under the automorphisms
+    for P in points_modulo_p(pi.domain(), 3):
+        assert all(pi._image(w._image(P)) == pi._image(P) for w in automorphisms)
+    C = pi.codomain()
+    if hasattr(C, "hyperelliptic_polynomials"):
+        points = [list(Q) for Q in C.rational_points(bound=10)]
+    else:
+        from sage.all import Curve
+        points = [list(Q) for Q in Curve(C).rational_points(bound=10)]
+    assert points
+    for Q in points:
+        F = pi.inverse_image(Q)
+        y = pi._codomain_coordinates(Q)
+        assert all(list(pi(P).coordinates()) == y for P in F)
+        # the automorphisms permute the points of the fibre, and the stabilisers of the
+        # geometric points have the same order
+        assert all({w(P) for P in F} == set(F) for w in automorphisms)
+        assert pi.degree() % sum(P.degree() for P in F) == 0
+
+
+def test_quotient_isomorphisms():
+    "X_0(121)/w_121 and X_D10(11)/w are isomorphic to X_sp+(11)."
+    D = Gamma_sp_plus(11).hyperelliptic_model()
+    C = GammaG(Gamma0(121)).quotient_map([121]).codomain()
+    assert C.absolute_igusa_invariants_kohel() == D.absolute_igusa_invariants_kohel()
+    w = D10.map_to(D10, [0, -1, 1, 0])
+    pi = D10.quotient_map([w])
+    C = pi.codomain()
+    assert C.absolute_igusa_invariants_kohel() == D.absolute_igusa_invariants_kohel()
+    # the inverse images of the rational points are the quadratic points of the paper
+    points = C.rational_points(bound=10)
+    assert len(points) == 6
+    fibres = [pi.inverse_image(Q) for Q in points]
+    assert all(len(F) == 1 and F[0].degree() == 2 for F in fibres)
+    assert {F[0] for F in fibres} == set(paper_points())
+
+
+def test_atkin_lehner_errors():
+    with pytest.raises(ValueError, match="must be a divisor"):
+        GammaG(Gamma0(46)).atkin_lehner_involution(4)
+    with pytest.raises(ValueError, match="upper triangular"):
+        Gamma_ns_plus(13).atkin_lehner_involution(13)
+    with pytest.raises(ValueError, match="upper triangular"):
+        GammaG(Gamma1(13)).atkin_lehner_involution(13)
+    # the elements (b, g) of B(Z/3) x GL_2(Z/2) such that det(b) = sign(g)
+    G = GammaG(6, [[1, 4, 0, 1], [5, 0, 0, 5], [1, 3, 3, 4], [2, 3, 3, 4]])
+    with pytest.raises(ValueError, match="product"):
+        atkin_lehner_matrix(G, 3)
+    G = GammaG(Gamma0(37))
+    with pytest.raises(ValueError, match="genus of the quotient"):
+        G.quotient_map([37])
+    with pytest.raises(ValueError, match="automorphisms"):
+        G.quotient_map([GammaG(Gamma0(74)).atkin_lehner_involution(37)])

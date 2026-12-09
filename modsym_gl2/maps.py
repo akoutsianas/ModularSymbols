@@ -20,7 +20,9 @@ of `\pm G` give automorphisms of `X_G`. The degree of `\pi_c` is the index of `\
 `\pm\Gamma_H`.
 
 This file computes these maps on the models of :mod:`modsym_gl2.curve`, the canonical model or
-the hyperelliptic model. The genus of `X_H` must be at least two.
+the hyperelliptic model. The genus of `X_H` must be at least two. It also computes the
+Atkin-Lehner involutions, which change the `j`-invariants, see :class:`AtkinLehnerInvolution`,
+and the quotients of `X_G` by groups of automorphisms, see :class:`QuotientMap`.
 
 EXAMPLES:
 
@@ -122,6 +124,13 @@ correct, see :func:`pullback_matrix`. Then:
 At some points all coordinates of weight one are zero. These are ramification points of the
 map. There we compute the image with a nearby point, as for the `j`-map, see
 :mod:`modsym_gl2.j_map`.
+
+The other maps are computed in the same way. The Atkin-Lehner involution `w_Q(\tau) = W
+\tau` with `W = \gamma \begin{pmatrix} Q & 0 \\ 0 & 1 \end{pmatrix}` maps `f(\tau) d\tau`
+to `Q (f|\gamma)(Q \tau) d\tau`, see :func:`atkin_lehner_matrix`. The differentials on the
+quotient of `X_G` by a group of automorphisms are the invariant cusp forms on `\Gamma_G`. They
+give the model of the quotient, see :func:`~modsym_gl2.curve._model`, and the rows of the
+matrix `A` contain the cusp forms that belong to its coordinates. For both maps `m = 1`.
 """
 
 # ****************************************************************************
@@ -133,7 +142,7 @@ map. There we compute the image with a nearby point, as for the `j`-map, see
 from random import Random
 
 from sage.arith.functions import lcm
-from sage.arith.misc import euler_phi
+from sage.arith.misc import CRT_list, euler_phi, gcd
 from sage.misc.cachefunc import cached_method
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
@@ -187,6 +196,9 @@ class ModularCurveMap(MapFromModularCurve):
 
         sage: TestSuite(pi).run()
     """
+    # whether the map does not change the j-invariants
+    _preserves_j = True
+
     def __init__(self, domain, codomain, c, names='x'):
         r"""
         TESTS::
@@ -199,14 +211,48 @@ class ModularCurveMap(MapFromModularCurve):
         """
         R = self._set_domain(domain, names)
         self._codomain_group = codomain
-        self._codomain, T = codomain._model()
-        self._target_hyperelliptic = hasattr(self._codomain, 'hyperelliptic_polynomials')
-        if self._hyperelliptic and not self._target_hyperelliptic:
+        self._matrix = c
+        scale = CuspForms(domain, 2).period() / CuspForms(codomain, 2).period()
+        self._set_codomain(R, codomain._model()[0], pullback_matrix(domain, codomain, c), scale)
+
+    def _set_codomain(self, R, codomain, A, scale=1):
+        r"""
+        Set the model of the codomain, and the polynomials that define the map.
+
+        INPUT:
+
+        - ``R`` -- the polynomial ring that is returned by ``_set_domain``
+
+        - ``codomain`` -- the model of the codomain, a projective curve or a hyperelliptic
+          curve over `\QQ`; its coordinates belong to cusp forms
+
+        - ``A`` -- rational matrix; its rows contain the pullbacks of the cusp forms of the
+          coordinates of the codomain, see :meth:`cusp_forms`
+
+        - ``scale`` -- rational number (default: `1`); the ratio `h/h'` of the widths of
+          the cusp infinity in the domain and in the codomain, if the Fourier expansions of
+          the cusp forms of the codomain are power series in `q_{h'}`
+
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.maps import AtkinLehnerInvolution
+            sage: w = AtkinLehnerInvolution(GammaG(Gamma0(37)), 37)
+            sage: X = Gamma_ns_plus(13).canonical_model()
+            sage: w._set_codomain(w._equations[0].parent(), X, w.cusp_forms())
+            Traceback (most recent call last):
+            ...
+            ValueError: a hyperelliptic curve has no map to a curve of genus at least two that is not hyperelliptic
+        """
+        target_hyperelliptic = hasattr(codomain, 'hyperelliptic_polynomials')
+        if self._hyperelliptic and not target_hyperelliptic:
             raise ValueError("a hyperelliptic curve has no map to a curve of genus at least "
                              "two that is not hyperelliptic")
-        self._matrix = c
-        A = self._cusp_form_matrix = pullback_matrix(domain, codomain, c)
-        n = T.nrows()
+        self._codomain = codomain
+        self._target_hyperelliptic = target_hyperelliptic
+        self._cusp_form_matrix = A
+        self._scale_factor = scale
+        n = A.nrows()
         if not self._target_hyperelliptic:
             self._weights = [1] * n
             polynomials = self._linear_forms(A)
@@ -529,7 +575,7 @@ class ModularCurveMap(MapFromModularCurve):
             sage: Gamma_ns(13).map_to(Gamma_ns_plus(13))._scale()
             1
         """
-        return CuspForms(self._group, 2).period() / CuspForms(self._codomain_group, 2).period()
+        return self._scale_factor
 
     ###########################################################################
     # evaluation
@@ -576,7 +622,8 @@ class ModularCurveMap(MapFromModularCurve):
         y = self._image(x)
         if isinstance(P, ClosedPoint):
             K, y = _generated_field(y)
-            return ClosedPoint(self._codomain, y, P.discriminant(), K)
+            D = P.discriminant() if self._preserves_j else None
+            return ClosedPoint(self._codomain, y, D, K)
         K = y[0].parent()
         X = self._codomain if K is QQ else self._codomain.change_ring(K)
         return X(y)
@@ -735,7 +782,7 @@ class ModularCurveMap(MapFromModularCurve):
             ...
             ValueError: the point is not on the modular curve
         """
-        D = Q.discriminant() if isinstance(Q, ClosedPoint) else None
+        D = Q.discriminant() if isinstance(Q, ClosedPoint) and self._preserves_j else None
         y = self._codomain_coordinates(Q)
         K = y[0].parent()
         if K is not QQ and not getattr(K, 'is_absolute', lambda: False)():
@@ -881,6 +928,264 @@ class ModularCurveMap(MapFromModularCurve):
         return self._normalized(Q)
 
 
+class AtkinLehnerInvolution(ModularCurveMap):
+    r"""
+    The Atkin-Lehner involution `w_Q` of a modular curve `X_G`.
+
+    Let `N` be the level of `G`, and let `Q` be a divisor of `N` that is prime to `N/Q`. If
+    `\pm G` is the product of the Borel subgroup of `\GL_2(\ZZ/Q\ZZ)` and of a subgroup of
+    `\GL_2(\ZZ/(N/Q)\ZZ)`, then there is an integral matrix
+
+    .. MATH::
+
+        W = \gamma \begin{pmatrix} Q & 0 \\ 0 & 1 \end{pmatrix}, \qquad \gamma \in
+        \SL_2(\ZZ), \qquad \gamma \equiv \begin{pmatrix} 0 & -1 \\ 1 & 0 \end{pmatrix}
+        \bmod Q, \qquad W \bmod N/Q \in \pm G.
+
+    It normalises `\Gamma_G`, and `w_Q(\tau) = W \tau` is an involution of `X_G` that is
+    defined over `\QQ`. For `X_0(N)` this is the usual Atkin-Lehner involution. It maps a point
+    that belongs to an elliptic curve `E` and a cyclic subgroup `C` of order `N` to the point
+    of `E/C_Q`, where `C_Q` is the subgroup of order `Q` of `C`. So it changes the
+    `j`-invariant.
+
+    This class should not be used directly, use
+    :meth:`~modsym_gl2.group.GammaG_class.atkin_lehner_involution`.
+
+    INPUT:
+
+    - ``group`` -- a group `G`, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+      all units, and its genus must be at least two
+
+    - ``Q`` -- positive integer, see above
+
+    - ``names`` -- string (default: ``'x'``); the names of the coordinates, if the curve is
+      not hyperelliptic
+
+    ALGORITHM:
+
+    Let `W = \gamma \begin{pmatrix} Q & 0 \\ 0 & 1 \end{pmatrix}` with `\gamma` in
+    `\SL_2(\ZZ)`. Then the pullback of the differential `f(\tau) d\tau` is `(f|W)(\tau)
+    d\tau = Q (f|\gamma)(Q \tau) d\tau`. The cusp form `f|\gamma` is the Fourier expansion of
+    `f` at the cusp `\gamma(\infty)`, see :func:`_transformation_matrix`. The rest is as in
+    :class:`ModularCurveMap`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: G = GammaG(Gamma0(37))
+        sage: w = G.atkin_lehner_involution(37); w
+        Atkin-Lehner involution w_37 of the modular curve of Congruence Subgroup Gamma0(37)
+        sage: w.defining_polynomials()
+        [x + z, -y, -z]
+        sage: w.matrix()
+        [ 0 -1]
+        [37  0]
+
+    The curve `X_0(37)` has four rational points. Two of them are cusps, and the other two
+    belong to elliptic curves with an isogeny of degree `37`. The involution `w_{37}`
+    exchanges the cusps, and the other two points::
+
+        sage: j = G.j_map()
+        sage: for P in w.domain().rational_points(bound=10):
+        ....:     print(P, w(P), j(P))
+        (-1 : -1 : 1) (0 : -1 : 1) -9317
+        (-1 : 0 : 1) (0 : 0 : 1) +Infinity
+        (0 : -1 : 1) (-1 : -1 : 1) -162677523113838677
+        (0 : 0 : 1) (-1 : 0 : 1) +Infinity
+
+    It is not the hyperelliptic involution, which acts as `-1` on the cusp forms::
+
+        sage: w.cusp_forms()
+        [-1  0]
+        [ 1  1]
+
+    TESTS::
+
+        sage: TestSuite(w).run()
+    """
+    _preserves_j = False
+
+    def __init__(self, group, Q, names='x'):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(21)).atkin_lehner_involution(3)
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+        """
+        R = self._set_domain(group, names)
+        self._codomain_group = group
+        self._divisor = Q
+        A, self._matrix = atkin_lehner_matrix(group, Q)
+        self._set_codomain(R, self._curve, A)
+
+    def _repr_(self):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(46)).atkin_lehner_involution(2)  # indirect doctest
+            Atkin-Lehner involution w_2 of the modular curve of Congruence Subgroup Gamma0(46)
+        """
+        return f"Atkin-Lehner involution w_{self._divisor} of the modular curve of {self._group}"
+
+    def matrix(self):
+        r"""
+        Return an integral matrix `W` such that this involution is `\tau \mapsto W \tau`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: W = GammaG(Gamma0(46)).atkin_lehner_involution(2).matrix(); W
+            [2072 1081]
+            [  46   24]
+            sage: W.det()
+            2
+        """
+        return self._matrix
+
+    def degree(self):
+        r"""
+        Return the degree of this map, which is one.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(46)).atkin_lehner_involution(2).degree()
+            1
+        """
+        return 1
+
+
+class QuotientMap(ModularCurveMap):
+    r"""
+    The map from a modular curve `X_G` to its quotient by a group of automorphisms.
+
+    The differentials on the quotient are the cusp forms on `\Gamma_G` that are invariant
+    under the automorphisms. As for `X_G` itself, they give the canonical model or the
+    hyperelliptic model of the quotient, see :mod:`modsym_gl2.curve`. The genus of the
+    quotient must be at least two.
+
+    This class should not be used directly, use
+    :meth:`~modsym_gl2.group.GammaG_class.quotient_map`.
+
+    INPUT:
+
+    - ``group`` -- a group `G`, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+      all units, and its genus must be at least two
+
+    - ``automorphisms`` -- a list of automorphisms of `X_G`: Atkin-Lehner involutions, see
+      :meth:`~modsym_gl2.group.GammaG_class.atkin_lehner_involution`, and maps from `X_G` to
+      itself, see :meth:`~modsym_gl2.group.GammaG_class.map_to`
+
+    - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if it is
+      not hyperelliptic
+
+    EXAMPLES:
+
+    The quotient `X_0^+(67)` of `X_0(67)` by the Atkin-Lehner involution `w_{67}` has genus
+    two::
+
+        sage: from modsym_gl2.all import *
+        sage: G = GammaG(Gamma0(67))
+        sage: pi = G.quotient_map([G.atkin_lehner_involution(67)]); pi
+        Map from the modular curve of Congruence Subgroup Gamma0(67) to its quotient by a group of order 2
+        sage: pi.codomain()
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x^2 + 1)*y = -x^3 - x
+        sage: pi.degree()
+        2
+
+    TESTS::
+
+        sage: TestSuite(pi).run()
+    """
+    _preserves_j = False
+
+    def __init__(self, group, automorphisms, names='x'):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(37))
+            sage: G.quotient_map([G.atkin_lehner_involution(37)])
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the quotient must be at least 2, it is 1
+            sage: G.quotient_map([GammaG(Gamma0(74)).atkin_lehner_involution(37)])
+            Traceback (most recent call last):
+            ...
+            ValueError: the maps must be automorphisms of the modular curve of Congruence Subgroup Gamma0(37)
+        """
+        R = self._set_domain(group, names)
+        self._codomain_group = None
+        for phi in automorphisms:
+            if not (isinstance(phi, ModularCurveMap) and phi._group == group
+                    and phi._codomain_group == group):
+                raise ValueError(f"the maps must be automorphisms of the modular curve of {group}")
+        self._automorphisms = tuple(automorphisms)
+        matrices = [phi.cusp_forms() for phi in automorphisms]
+        self._degree = len(_matrix_group(matrices, self._genus))
+        U = _invariant_cusp_forms(group, matrices)
+        if U.nrows() < 2:
+            raise ValueError(f"the genus of the quotient must be at least 2, it is {U.nrows()}")
+        from .curve import _model
+        codomain, T = _model(CuspForms(group, 2), U)
+        self._set_codomain(R, codomain, T * self._transformation.inverse())
+
+    def _repr_(self):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(67))
+            sage: G.quotient_map([G.atkin_lehner_involution(67)])  # indirect doctest
+            Map from the modular curve of Congruence Subgroup Gamma0(67) to its quotient by a group of order 2
+        """
+        return (f"Map from the modular curve of {self._group} to its quotient by a group of "
+                f"order {self._degree}")
+
+    def automorphisms(self):
+        r"""
+        Return the automorphisms of `X_G` that define this quotient.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(67))
+            sage: G.quotient_map([67]).automorphisms()
+            (Atkin-Lehner involution w_67 of the modular curve of Congruence Subgroup Gamma0(67),)
+        """
+        return self._automorphisms
+
+    def matrix(self):
+        r"""
+        A quotient map is not given by a matrix.
+
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(67)).quotient_map([67]).matrix()
+            Traceback (most recent call last):
+            ...
+            NotImplementedError: a quotient map is not given by a matrix
+        """
+        raise NotImplementedError("a quotient map is not given by a matrix")
+
+    def degree(self):
+        r"""
+        Return the degree of this map, the order of the group of automorphisms.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(67)).quotient_map([67]).degree()
+            2
+        """
+        return self._degree
+
+
 def pullback_matrix(G, H, c):
     r"""
     Return the matrix of the pullback of differentials from `X_H` to `X_G`.
@@ -920,29 +1225,257 @@ def pullback_matrix(G, H, c):
         [ 1  1  0]
         [ 1  0 -1]
     """
+    M = int(H.level())
+    # c = gamma * diag(1, d) with gamma in SL_2
+    d = gl2_det(c, M)
+    gamma = gl2_mul(c, (1, 0, 0, pow(d, -1, M)), M)
+    if gamma in ((1, 0, 0, 1), (M - 1, 0, 0, M - 1)):
+        gamma = None
+    else:
+        gamma = tuple(ZZ(x) for x in lift_matrix_to_sl2z(list(gamma), M))
+    return _transformation_matrix(G, H, gamma, d)
+
+
+def atkin_lehner_matrix(G, Q):
+    r"""
+    Return the matrix of the pullback of differentials by the Atkin-Lehner involution `w_Q`
+    of `X_G`, and a matrix that defines it.
+
+    INPUT:
+
+    - ``G`` -- a group, see :func:`~modsym_gl2.group.GammaG`
+
+    - ``Q`` -- positive integer, see :class:`AtkinLehnerInvolution`
+
+    OUTPUT:
+
+    - the rational matrix `A` that is returned by :meth:`ModularCurveMap.cusp_forms`
+
+    - an integral matrix `W` of determinant `Q` such that `w_Q(\tau) = W \tau`
+
+    EXAMPLES:
+
+    The involution `w_{23}` of `X_0(46)` is the hyperelliptic involution, which acts as
+    `-1` on the cusp forms::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.maps import atkin_lehner_matrix
+        sage: A, W = atkin_lehner_matrix(GammaG(Gamma0(46)), 23)
+        sage: A == -1
+        True
+        sage: W
+        [529  22]
+        [552  23]
+
+    The involution `w_{11}` of the fibre product of `X_0(11)` and `X_{\mathrm{ns}}^+(3)`::
+
+        sage: G = GammaG(Gamma0(11)).intersection(Gamma_ns_plus(3))
+        sage: A, W = atkin_lehner_matrix(G, 11); A^2 == 1
+        True
+
+    TESTS::
+
+        sage: atkin_lehner_matrix(GammaG(Gamma0(46)), 4)
+        Traceback (most recent call last):
+        ...
+        ValueError: Q = 4 must be a divisor of the level 46 that is greater than one and prime to 46/Q
+        sage: atkin_lehner_matrix(Gamma_ns_plus(13), 13)
+        Traceback (most recent call last):
+        ...
+        ValueError: the group modulo 13 must be the group of upper triangular matrices
+        sage: atkin_lehner_matrix(GammaG(Gamma1(13)), 13)
+        Traceback (most recent call last):
+        ...
+        ValueError: the group modulo 13 must be the group of upper triangular matrices
+    """
+    from sage.modular.arithgroup.congroup_gamma0 import Gamma0_constructor
+    from .group import GammaG, GammaG_class
+    N = int(G.level())
+    Q = int(Q)
+    M = N // Q
+    if Q < 2 or N % Q or gcd(Q, M) != 1:
+        raise ValueError(f"Q = {Q} must be a divisor of the level {N} that is greater than one "
+                         f"and prime to {N}/Q")
+    # +-G must be the product of the Borel subgroup modulo Q and a group modulo M
+    gens = [tuple(int(x) for x in g) for g in G._gens] + [(N - 1, 0, 0, N - 1)]
+    borel = GammaG(Gamma0_constructor(Q))
+    if (any(g[2] % Q for g in gens)
+            or GammaG_class(Q, [tuple(x % Q for x in g) for g in gens]) != borel):
+        raise ValueError(f"the group modulo {Q} must be the group of upper triangular matrices")
+    index = borel.gl2_index()
+    if M > 1:
+        index *= GammaG_class(M, [tuple(x % M for x in g) for g in gens]).gl2_index()
+    if GammaG_class(N, gens).gl2_index() != index:
+        raise ValueError(f"the group must be the product of a group modulo {Q} and a group "
+                         f"modulo {M}")
+    # an element of +-G modulo M whose determinant is Q, by a search in the group of
+    # determinants
+    one = (1 % M, 0, 0, 1 % M)
+    elements = {1 % M: one}
+    todo = [one]
+    for x in todo:
+        for g in gens:
+            y = gl2_mul(x, tuple(a % M for a in g), M)
+            e = gl2_det(y, M)
+            if e not in elements:
+                elements[e] = y
+                todo.append(y)
+    if Q % M not in elements:
+        raise ValueError(f"the group modulo {M} has no element of determinant {Q}")
+    # gamma = (0, -1, 1, 0) modulo Q, and gamma * diag(Q, 1) = g modulo M
+    c = gl2_mul(elements[Q % M], (pow(Q, -1, M) if M > 1 else 0, 0, 0, 1 % M), M)
+    gamma = [CRT_list([a, b], [Q, M]) for a, b in zip((0, Q - 1, 1 % Q, 0), c)]
+    gamma = tuple(ZZ(x) for x in lift_matrix_to_sl2z(gamma, N))
+    W = matrix(ZZ, 2, [gamma[0] * Q, gamma[1], gamma[2] * Q, gamma[3]])
+    return _transformation_matrix(G, G, gamma, 1, Q), W
+
+
+def _invariant_cusp_forms(group, matrices):
+    r"""
+    Return a basis of the lattice of cusp forms of weight two on `\Gamma_G` with integral
+    Fourier coefficients that are invariant under some automorphisms of `X_G`.
+
+    INPUT:
+
+    - ``group`` -- a group `G`, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+      all units, and its genus must be at least two
+
+    - ``matrices`` -- list of rational matrices, which are returned by
+      :meth:`ModularCurveMap.cusp_forms` for the automorphisms
+
+    OUTPUT: an integral matrix whose rows are an LLL-reduced basis of the lattice, with
+    respect to the basis of ``CuspForms(G, 2)``
+
+    EXAMPLES:
+
+    The cusp forms on `\Gamma_0(97)` that are invariant under `w_{97}` are the differentials
+    of `X_0^+(97)`, which has genus three::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.maps import _invariant_cusp_forms
+        sage: G = GammaG(Gamma0(97))
+        sage: _invariant_cusp_forms(G, [G.atkin_lehner_involution(97).cusp_forms()])
+        [ 0  1  0  0 -1  0  0]
+        [ 1 -2  1  2  0  0  0]
+        [ 0  0 -2  0  0 -1  2]
+        sage: _invariant_cusp_forms(G, []).nrows()
+        7
+    """
+    S = CuspForms(group, 2)
+    T = group._model()[1]
+    g = T.nrows()
+    one = matrix.identity(QQ, g)
+    if not matrices:
+        V = one
+    else:
+        V = matrix.block([[A - one for A in matrices]], subdivide=False).left_kernel().basis_matrix()
+    if not V.nrows():
+        return matrix(ZZ, 0, g)
+    U = matrix(ZZ, [row.denominator() * row for row in (V * T).rows()]).saturation()
+    return (U * S._basis()[0]).LLL(transformation=True)[1] * U
+
+
+def _matrix_group(generators, n):
+    r"""
+    Return the elements of the finite group that is generated by some matrices.
+
+    INPUT:
+
+    - ``generators`` -- list of invertible matrices of size ``n``
+
+    - ``n`` -- positive integer
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.maps import _matrix_group
+        sage: len(_matrix_group([matrix(QQ, [[0, -1], [1, 0]])], 2))
+        4
+        sage: _matrix_group([], 2)
+        [
+        [1 0]
+        [0 1]
+        ]
+    """
+    one = matrix.identity(QQ, n)
+    one.set_immutable()
+    elements = {one}
+    result = [one]
+    for x in result:
+        for g in generators:
+            y = x * g
+            y.set_immutable()
+            if y not in elements:
+                if len(elements) > 10**5:
+                    raise ValueError("the matrices generate an infinite group")
+                elements.add(y)
+                result.append(y)
+    return result
+
+
+def _transformation_matrix(G, H, gamma, d, Q=1):
+    r"""
+    Return the matrix of a transformation of cusp forms of weight two from `\Gamma_H` to
+    `\Gamma_G`.
+
+    INPUT:
+
+    - ``G``, ``H`` -- groups; the level `M` of `H` must divide the level `N` of `G`
+
+    - ``gamma`` -- an element of `\SL_2(\ZZ)`, as a 4-tuple, or ``None`` for the identity
+
+    - ``d`` -- integer that is prime to `M`
+
+    - ``Q`` -- positive integer (default: `1`)
+
+    OUTPUT: the rational matrix `A` such that `f'_i \mapsto \sum_j A_{ij} f_j`, where the
+    `f'_i` and `f_j` are the cusp forms that belong to the coordinates of the models of `X_H`
+    and `X_G`, and the transformation is
+
+    .. MATH::
+
+        f \mapsto Q \sigma_d\bigl((f|\gamma)(Q \tau)\bigr).
+
+    Here `\sigma_d` replaces `\zeta_M` by `\zeta_M^d`. If `Q = 1`, then it is `f \mapsto f * c`
+    with `c = \gamma \begin{pmatrix} 1 & 0 \\ 0 & d \end{pmatrix}`. If `d = 1`, then it is
+    `f \mapsto f|W` with `W = \gamma \begin{pmatrix} Q & 0 \\ 0 & 1 \end{pmatrix}`, where
+    the matrix `W` acts with the factor `\det(W)` as in weight two.
+
+    EXAMPLES:
+
+    The Atkin-Lehner involution of `X_0(37)`::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.maps import _transformation_matrix
+        sage: G = GammaG(Gamma0(37))
+        sage: _transformation_matrix(G, G, (0, -1, 1, 0), 1, 37)
+        [-1  0]
+        [ 1  1]
+
+    TESTS::
+
+        sage: _transformation_matrix(G, G, (1, 1, 0, 1), 1, 2)
+        Traceback (most recent call last):
+        ...
+        ArithmeticError: the transformed forms are not cusp forms for G, this is a bug
+    """
     SG, SH = CuspForms(G, 2), CuspForms(H, 2)
     TG, TH = G._model()[1], H._model()[1]
     M = int(H.level())
     N = int(SG._eisenstein().level())
     if SH._eisenstein().level() != M or N % M:
         raise ValueError("the level of H must divide the level of G")
-    # c = gamma * diag(1, d) with gamma in SL_2
-    d = gl2_det(c, M)
-    gamma = gl2_mul(c, (1, 0, 0, pow(d, -1, M)), M)
-    if gamma in ((1, 0, 0, 1), (M - 1, 0, 0, M - 1)):
-        gamma = None
-        width = SH.period()
-    else:
-        gamma = tuple(ZZ(x) for x in lift_matrix_to_sl2z(list(gamma), M))
-        width = SH.period(gamma)
+    width = SH.period() if gamma is None else SH.period(gamma)
     h = SG.period()
-    if h % width:
-        raise ValueError("the matrix does not conjugate G into H")
-    step = h // width
+    # the exponents are multiplied by step
+    if (Q * h) % width:
+        if Q == 1:
+            raise ValueError("the matrix does not conjugate G into H")
+        raise ArithmeticError("the transformed forms are not cusp forms for G, this is a bug")
+    step = Q * h // width
     # The coefficients of q_h^0, ..., q_h^(2g - 1) determine a cusp form.
     prec = 2*TG.nrows() + 2
     precH = (prec - 1) // step + 1
-    A = TH * SH._coefficient_matrix(precH, gamma)
+    A = Q * TH * SH._coefficient_matrix(precH, gamma)
     # replace zeta_M by zeta_M^d, and write the coefficients in the basis of Q(zeta_N)
     phi, psi = euler_phi(M), euler_phi(N)
     R = PolynomialRing(ZZ, 'z')
@@ -960,7 +1493,7 @@ def pullback_matrix(G, H, c):
     try:
         X = B.solve_left(matrix(QQ, rows))
     except ValueError:
-        raise ArithmeticError("the pullbacks are not cusp forms for G, this is a bug")
+        raise ArithmeticError("the transformed forms are not cusp forms for G, this is a bug")
     return X * TG.inverse()
 
 

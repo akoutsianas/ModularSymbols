@@ -33,7 +33,7 @@ def label(curve):
 
 def group(curve):
     # the LMFDB uses another convention
-    return GammaG(int(curve["label"].split(".")[0]), curve["generators"]).transpose()
+    return GammaG(int(curve["label"].split(".")[0]), curve["generators"], lmfdb=True)
 
 
 @pytest.mark.parametrize("curve", CURVES, ids=label)

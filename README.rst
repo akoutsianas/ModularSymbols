@@ -12,8 +12,9 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G, its map to the j-line, and the maps X_G → X_H
-  between modular curves;
+- equations for the modular curve X_G, its map to the j-line, the maps X_G → X_H
+  between modular curves, the Atkin–Lehner involutions, and the quotients of X_G by
+  groups of automorphisms;
 
 - Heegner points on X_G, divisors that generate a subgroup of finite index of J(ℚ),
   where J is the Jacobian of X_G, and the torsion subgroup of J(ℚ).
@@ -262,8 +263,69 @@ to itself are the automorphisms that come from the normaliser of G::
     sage: w.defining_polynomials()
     [x0, x1, -x1 - x2, x0 - x3, x0 - x1 - x4, -x0 + x1 - x5]
 
-The genus of X_H must be at least two. Maps that change the j-invariant, such as the
-Atkin–Lehner involutions of X₀(N), are not of this kind.
+The genus of X_H must be at least two.
+
+
+Atkin–Lehner involutions and quotients
+--------------------------------------
+
+The quotient of X_G by a group of automorphisms has a model that is computed from the
+cusp forms that are invariant under the group, in the same way as the model of X_G. The
+quotient of X_{D₁₀}(11) by the involution w above is isomorphic to X_sp⁺(11)::
+
+    sage: pi = G.quotient_map([w]); pi.degree()
+    2
+    sage: C = pi.codomain()
+    sage: D = Gamma_sp_plus(11).hyperelliptic_model()
+    sage: C.absolute_igusa_invariants_kohel() == D.absolute_igusa_invariants_kohel()
+    True
+
+Let Q be a divisor of the level N of G that is prime to N/Q. If ±G is the product of the
+group of upper triangular matrices modulo Q and of a group modulo N/Q, for example if G
+belongs to Γ₀(N), then the Atkin–Lehner involution w_Q of X_G is defined over ℚ. It
+changes the j-invariant: j(P) and j(w_Q(P)) belong to elliptic curves with a cyclic
+isogeny of degree Q. The curve X₀(37) has two cusps and two other rational points, and
+w₃₇ exchanges them::
+
+    sage: G = GammaG(Gamma0(37))
+    sage: w = G.atkin_lehner_involution(37)
+    sage: j = G.j_map()
+    sage: for P in w.domain().rational_points(bound=10):
+    ....:     print(P, w(P), j(P))
+    (-1 : -1 : 1) (0 : -1 : 1) -9317
+    (-1 : 0 : 1) (0 : 0 : 1) +Infinity
+    (0 : -1 : 1) (-1 : -1 : 1) -162677523113838677
+    (0 : 0 : 1) (-1 : 0 : 1) +Infinity
+
+In ``quotient_map``, the number Q stands for w_Q. The quotient X₀⁺(67) = X₀(67)/w₆₇ has
+genus two. The inverse images of its rational points are points of degree at most two on
+X₀(67)::
+
+    sage: G = GammaG(Gamma0(67))
+    sage: pi = G.quotient_map([67])
+    sage: pi.codomain()
+    Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x^2 + 1)*y = -x^3 - x
+    sage: for Q in pi.codomain().rational_points(bound=10):
+    ....:     print(Q, pi.inverse_image(Q))
+    (1 : 0 : 0) [{(-1 : 1/3*a - 1/3 : -1/3*a + 1/3 : 1 : 0) | a^2 - a + 3 = 0}]
+    (1 : -1 : 0) [(0 : 0 : 1 : 1 : 0), (1 : 0 : 1 : 0 : 0)]
+    (-2 : -2 : 1) [{(1/2*a - 2 : a : -a : -a + 2 : 1) | a^2 - a + 2 = 0}]
+    (-2 : 5 : 1) [(-7 : -3 : -4 : -2 : 1)]
+    (-1 : -2 : 1) [{(-1 : -a + 1 : a - 1 : a : 1) | a^2 - a + 1 = 0}]
+    (-1 : 1 : 1) [{(9/7*a - 13/7 : 6/7*a - 4/7 : 3/7*a - 2/7 : 3/7*a + 5/7 : 1) | a^2 - a + 1 = 0}]
+    (0 : -1 : 1) [{(1/3*a - 1/3 : -1/3*a + 1/3 : 0 : 0 : 1) | a^2 + 2 = 0}]
+    (0 : 0 : 1) [{(1/2*a - 1/2 : 0 : 0 : 0 : 1) | a^2 - a + 2 = 0}]
+    (1 : -2 : 1) [{(-4/17*a + 9/17 : 1/17*a + 2/17 : 5/17*a + 10/17 : 5/17*a - 7/17 : 1) | a^2 - a + 11 = 0}]
+    (1 : -1 : 1) [{(-a + 1 : 0 : a : a - 1 : 1) | a^2 - a + 1 = 0}]
+
+Here the two cusps map to (1 : -1 : 0), and the Heegner point of discriminant -67, which
+is a fixed point of w₆₇, maps to (-2 : 5 : 1). The quotient of X₀(85) by all Atkin–Lehner
+involutions has genus two::
+
+    sage: GammaG(Gamma0(85)).quotient_map([5, 17]).codomain()
+    Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x^2 + x)*y = -x^5 + x^4 - 2*x^3 + 3*x^2 + 2*x + 1
+
+The genus of the quotient must be at least two.
 
 
 What you should know
@@ -288,15 +350,15 @@ What you should know
 
 - The weight must be at least two.
 
-- If you take G from the LMFDB, use the transposes of the matrices. Suppose that an
-  element of the Galois group maps a basis P, Q of the N-torsion points of an elliptic
-  curve to aP + bQ, cP + dQ. In this package, (a, b) and (c, d) are the rows of a matrix
-  in G. In the LMFDB they are the columns. This makes no difference for X_G if G contains
-  all scalar matrices. Otherwise the curves can be different over ℚ. The curve 8.96.3.h.1
-  of the LMFDB is the first one of these::
+- If you take G from the LMFDB, use the option ``lmfdb=True``, which transposes the
+  matrices. Suppose that an element of the Galois group maps a basis P, Q of the
+  N-torsion points of an elliptic curve to aP + bQ, cP + dQ. In this package, (a, b) and
+  (c, d) are the rows of a matrix in G. In the LMFDB they are the columns. This makes no
+  difference for X_G if G contains all scalar matrices. Otherwise the curves can be
+  different over ℚ. The curve 8.96.3.h.1 of the LMFDB is the first one of these::
 
-    sage: G = GammaG(8, [[1, 0, 0, 5], [1, 0, 0, 7], [3, 4, 0, 3], [5, 4, 0, 5]])
-    sage: [X.hyperelliptic_model() for X in (G.transpose(), G)]
+    sage: gens = [[1, 0, 0, 5], [1, 0, 0, 7], [3, 4, 0, 3], [5, 4, 0, 5]]
+    sage: [GammaG(8, gens, lmfdb=x).hyperelliptic_model() for x in (True, False)]
     [Hyperelliptic Curve over Rational Field defined by y^2 = x^8 - 1,
      Hyperelliptic Curve over Rational Field defined by y^2 + x^4*y = -4]
 
@@ -344,7 +406,9 @@ j-invariants of the points modulo prime numbers are compared with the action of 
 on torsion points of elliptic curves, those of Heegner points with Hilbert class
 polynomials, and those of the points of low degree in the LMFDB with the values there.
 The maps between modular curves must not change these j-invariants, and they must map
-Heegner points to Heegner points.
+Heegner points to Heegner points. The Atkin–Lehner involutions are compared with those on
+modular symbols in Sage and with modular polynomials, and the numbers of points of the
+quotients with the traces of Hecke operators on the invariant cusp forms.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature.
 
@@ -374,7 +438,7 @@ Files
     the map from a modular curve to the j-line
 
 ``maps.py``
-    maps between modular curves
+    maps between modular curves, Atkin–Lehner involutions and quotients
 
 ``heegner.py``
     Heegner points

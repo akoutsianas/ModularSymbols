@@ -421,19 +421,76 @@ def canonical_model(group, names='x', transformation=False):
     S, g = _cusp_forms(group)
     if g < 3:
         raise ValueError(f"the genus of the modular curve must be at least 3, it is {g}")
+    X, T = _canonical_model(S, matrix.identity(ZZ, g), names, group.level().prime_divisors())
+    return (X, T) if transformation else X
+
+
+def _canonical_model(S, U, names='x', primes=()):
+    r"""
+    Return the canonical model of a curve whose differentials are cusp forms.
+
+    INPUT:
+
+    - ``S`` -- the space of cusp forms of weight two on `\Gamma_G`; it must be
+      defined over `\QQ`
+
+    - ``U`` -- integral matrix with at least three rows; they are a basis of a
+      space `V` of cusp forms, with respect to the basis of ``S``. The elements
+      of `V` must be the pullbacks of the differentials on a curve `C`, with
+      respect to a map from `X_G` to `C`, for example `V = S` and `C = X_G`. The
+      curve `C` must not be hyperelliptic.
+
+    - ``names`` -- string (default: ``'x'``); the names of the coordinates
+
+    - ``primes`` -- list of prime numbers (default: ``()``); if ``U`` is the
+      identity matrix, then the model is improved at these primes, see
+      :func:`_improved_lattice`
+
+    OUTPUT: the canonical model of `C`, and a rational matrix whose rows contain
+    the coefficients of the cusp forms that belong to the coordinates, with
+    respect to the basis of ``S``
+
+    EXAMPLES:
+
+    The cusp forms on `\Gamma_0(97)` that are invariant under the Atkin-Lehner
+    involution `w_{97}` are the differentials of the quotient `X_0^+(97)`. Its
+    canonical model is a plane quartic::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.curve import _canonical_model
+        sage: from modsym_gl2.maps import _invariant_cusp_forms
+        sage: G = GammaG(Gamma0(97))
+        sage: U = _invariant_cusp_forms(G, [G.atkin_lehner_involution(97).cusp_forms()])
+        sage: X, T = _canonical_model(CuspForms(G, 2), U); X
+        Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+          x0^2*x1^2 + x0*x1^3 + x0^3*x2 + x0^2*x1*x2 - x0*x1^2*x2 + x1^3*x2 - x1^2*x2^2 - x0*x2^3
+        sage: T == U
+        True
+
+    The quotient of `X_0(46)` by `w_2` has genus three, and it is hyperelliptic::
+
+        sage: G = GammaG(Gamma0(46))
+        sage: U = _invariant_cusp_forms(G, [G.atkin_lehner_involution(2).cusp_forms()])
+        sage: _canonical_model(CuspForms(G, 2), U)
+        Traceback (most recent call last):
+        ...
+        ValueError: the curve is hyperelliptic
+    """
+    g = U.nrows()
     P = ProjectiveSpace(g - 1, QQ, names)
     R = P.coordinate_ring()
-    T = matrix.identity(ZZ, g)
+    T = U
     equations = _relations(S, 2, R, T)
     if len(equations) != binomial(g - 2, 2):
         # there are binomial(g - 1, 2) relations
-        raise ValueError("the modular curve is hyperelliptic")
+        raise ValueError("the modular curve is hyperelliptic" if U.is_one() else
+                         "the curve is hyperelliptic")
     d = 2
     if g == 3:
         d = 4
         equations = _relations(S, d, R, T)
     lattice = ZZ**g
-    for p in group.level().prime_divisors():
+    for p in primes:
         lattice = lattice.intersection(_improved_lattice(S, equations, p))
     if lattice.index_in(ZZ**g) > 1:
         T = lattice.basis_matrix()
@@ -457,8 +514,7 @@ def canonical_model(group, names='x', transformation=False):
                     rank += 1
                     if rank == expected:
                         break
-    X = P.subscheme(equations)
-    return (X, T.change_ring(QQ)) if transformation else X
+    return P.subscheme(equations), T.change_ring(QQ)
 
 
 def hyperelliptic_model(group, transformation=False):
@@ -568,20 +624,66 @@ def hyperelliptic_model(group, transformation=False):
     S, g = _cusp_forms(group)
     if g < 2:
         raise ValueError(f"the genus of the modular curve must be at least 2, it is {g}")
+    C, T = _hyperelliptic_model(S, matrix.identity(ZZ, g))
+    return (C, T) if transformation else C
+
+
+def _hyperelliptic_model(S, U):
+    r"""
+    Return an equation of a hyperelliptic curve whose differentials are cusp forms.
+
+    INPUT:
+
+    - ``S`` -- the space of cusp forms of weight two on `\Gamma_G`; it must be
+      defined over `\QQ`
+
+    - ``U`` -- integral matrix with at least two rows; they are a basis of a
+      space `V` of cusp forms, with respect to the basis of ``S``. The elements
+      of `V` must be the pullbacks of the differentials on a hyperelliptic curve
+      `C`, with respect to a map from `X_G` to `C`.
+
+    OUTPUT: the curve `C`, and a rational matrix whose rows contain the
+    coefficients of the cusp forms `f_i` of :func:`hyperelliptic_model`, with
+    respect to the basis of ``S``
+
+    EXAMPLES:
+
+    The cusp forms on `\Gamma_0(67)` that are invariant under the Atkin-Lehner
+    involution `w_{67}` are the differentials of the quotient `X_0^+(67)`, which
+    has genus two::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.curve import _hyperelliptic_model
+        sage: from modsym_gl2.maps import _invariant_cusp_forms
+        sage: G = GammaG(Gamma0(67))
+        sage: U = _invariant_cusp_forms(G, [G.atkin_lehner_involution(67).cusp_forms()]); U
+        [ 0  0  1 -2  0]
+        [ 1 -1 -1  1  2]
+        sage: _hyperelliptic_model(CuspForms(G, 2), U)
+        (
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x^2 + 1)*y = -x^3 - x,
+        <BLANKLINE>
+        [ 1 -1 -1  1  2]
+        [ 0  0  1 -2  0]
+        )
+    """
+    # the genus of X_G, and of C
+    genus, g = int(S.dimension()), U.nrows()
     # the rows of T are the cusp forms f_0, f_1, ...
     if g == 2:
-        T = matrix(QQ, [[0, 1], [1, 0]])
+        T = matrix(QQ, [[0, 1], [1, 0]]) * U
     else:
-        quadrics = _relations(S, 2, PolynomialRing(QQ, 'x', g), matrix.identity(ZZ, g))
+        quadrics = _relations(S, 2, PolynomialRing(QQ, 'x', g), U)
         if len(quadrics) != binomial(g - 1, 2):
-            raise ValueError("the modular curve is not hyperelliptic")
-        T = _rational_coordinate(quadrics)
+            raise ValueError("the modular curve is not hyperelliptic" if U.is_one() else
+                             "the curve is not hyperelliptic")
+        T = _rational_coordinate(quadrics) * U
     # The equation is equivalent to
     #   (f_0*f_1' - f_0'*f_1)^2 * f_0^(2*g - 4) = P(f_0, f_1),
     # where P is a homogeneous polynomial of degree d = 2*g + 2. Both sides are
-    # sections of the d-th power of the canonical sheaf, see _relations.
+    # sections of the d-th power of the canonical sheaf of X_G, see _relations.
     d = 2*g + 2
-    prec = d*(2*g - 1) + 1
+    prec = d*(2*genus - 1) + 1
     A, N = _integral_basis(S, prec)
     A = T.matrix_from_rows([0, 1]).change_ring(ZZ) * A
     phi = A.ncols() // prec
@@ -600,8 +702,6 @@ def hyperelliptic_model(group, transformation=False):
     r, *c = relation
     P, Q, M = _reduced_model(-r * PolynomialRing(QQ, 'x')(c))
     C = HyperellipticCurve(P, Q)
-    if not transformation:
-        return C
     # The cusp forms f_i/(2*r) belong to the differentials x^i*dx/(2*r*y).
     T = M * T / (2*r)
     # The sign depends on the choice of y.
@@ -646,13 +746,53 @@ def model(group):
         ...
         ValueError: the genus of the modular curve must be at least 2, it is 1
     """
-    if _cusp_forms(group)[1] > 2:
+    S, g = _cusp_forms(group)
+    if g < 2:
+        raise ValueError(f"the genus of the modular curve must be at least 2, it is {g}")
+    return _model(S, matrix.identity(ZZ, g), group.level().prime_divisors())
+
+
+def _model(S, U, primes=()):
+    r"""
+    Return the canonical model or the hyperelliptic model of a curve whose
+    differentials are cusp forms.
+
+    INPUT:
+
+    - ``S``, ``U`` -- see :func:`_canonical_model`; ``U`` must have at least two
+      rows
+
+    - ``primes`` -- list of prime numbers (default: ``()``), see
+      :func:`_canonical_model`
+
+    OUTPUT: the model that is returned by :func:`_hyperelliptic_model` if the
+    curve is hyperelliptic, and the one that is returned by
+    :func:`_canonical_model` otherwise, and the rational matrix that is returned by
+    these functions
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.curve import _model
+        sage: G = GammaG(Gamma0(43))
+        sage: _model(CuspForms(G, 2), identity_matrix(ZZ, 3), [43])[0] == G.canonical_model()
+        True
+
+    The quotient of `X_0(46)` by `w_2` is hyperelliptic::
+
+        sage: from modsym_gl2.maps import _invariant_cusp_forms
+        sage: G = GammaG(Gamma0(46))
+        sage: U = _invariant_cusp_forms(G, [G.atkin_lehner_involution(2).cusp_forms()])
+        sage: _model(CuspForms(G, 2), U)[0]
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^4 + x^3 + x)*y = x^7 - 8*x^5 - 9*x^4 + 5*x^3 + 11*x^2 + x - 5
+    """
+    if U.nrows() > 2:
         try:
-            return canonical_model(group, transformation=True)
+            return _canonical_model(S, U, primes=primes)
         except ValueError:
-            # the modular curve is hyperelliptic
+            # the curve is hyperelliptic
             pass
-    return hyperelliptic_model(group, transformation=True)
+    return _hyperelliptic_model(S, U)
 
 
 def _reduced_model(f):
