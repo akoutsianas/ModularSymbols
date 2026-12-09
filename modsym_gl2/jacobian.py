@@ -73,7 +73,8 @@ REFERENCES:
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
-from itertools import islice
+from itertools import chain, islice
+from random import Random
 
 from sage.arith.misc import GCD as gcd
 from sage.matrix.constructor import matrix
@@ -86,6 +87,9 @@ from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.power_series_ring import PowerSeriesRing
 from sage.structure.sage_object import SageObject
 
+# The number of random linear combinations of the coordinates that are tried for the
+# reduction of a closed point.
+SCALINGS = 100
 
 class JacobianModP(SageObject):
     r"""
@@ -165,12 +169,12 @@ class JacobianModP(SageObject):
             A = A.matrix_from_columns(range((2*g + 1) * len(M)))
             if p.divides(denominator) or A.change_ring(F).rank() < g:
                 raise error
-        # find the point c
-        for P in islice(H.points(100, cusps=True), 10):
-            self._point = self._rational_point(P)
-            if self._point is not None:
-                break
-        else:
+        # find the point c: a cusp, a point that is found by enumeration, or a Heegner point
+        candidates = chain((self._rational_point(P) for P in H.cusps()),
+                           (self._point_from_coordinates([a[0] for a in x]) for _, x in self._closed_points(1)),
+                           (self._rational_point(P) for P in islice(H.points(100), 10)))
+        self._point = next((x for x in candidates if x is not None), None)
+        if self._point is None:
             raise ValueError(f"no point with coordinates in GF({p}) is known")
         # this raises an error if the canonical model is hyperelliptic modulo p
         for n in range(1, 3*self._e + 1):
@@ -220,8 +224,14 @@ class JacobianModP(SageObject):
         - ``P`` -- a :class:`~modsym_gl2.heegner.ClosedPoint`
 
         OUTPUT: a polynomial `f` over `\GF{p}`, and a list of polynomials; their values at
-        the zeros of `f` are the coordinates of the points. The result is ``None`` if the
-        coordinates are not integral at `p`.
+        the zeros of `f` are the coordinates of the points. The result is ``None`` if this
+        is not possible.
+
+        The coordinates are multiplied by an element `\lambda` of the field of the closed
+        point, such that they are integral at the primes above `p`, and not all divisible
+        by one of them. (On a hyperelliptic curve, `y` is multiplied by `\lambda^{g + 1}`.)
+        We try `\lambda = 1`, the inverses of the coordinates, and the inverses of random
+        linear combinations of them.
 
         EXAMPLES::
 
@@ -236,21 +246,59 @@ class JacobianModP(SageObject):
             {(1/2*a - 5 : 0 : 0 : 1/2*a - 4 : 1/2*a - 4 : 1) | a^2 - a - 52 = 0}
             sage: JacobianModP(G, 7)._reduction(P)
             (x^2 + 6*x + 4, [4*x + 2, 0, 0, 4*x + 3, 4*x + 3, 1])
+
+        The coordinates of this closed point, which consists of two cusps, are not integral
+        at the primes above `3`. We divide them by the first coordinate::
+
+            sage: P = G._heegner().cusps()[0]; P
+            {(1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) | a^2 - a + 3 = 0}
+            sage: JacobianModP(G, 3)._reduction(P)
+            (x^2 + 2*x, [1, 1, 2*x, 2*x + 1, 0, 0])
+
+        On a hyperelliptic curve, the coordinates are weighted. The reduction of this
+        Heegner point modulo `3` consists of the two points at infinity::
+
+            sage: G = GammaG(Gamma0(37))
+            sage: P, = G.heegner_points(-28); P
+            {(1/3*a - 2/3 : -35/27 : 1) | a^2 - a + 2 = 0}
+            sage: JacobianModP(G, 3)._reduction(P)
+            (x^2 + 2*x + 2, [1, x + 1, 0])
         """
         F, p = self._field, self._p
         R = PolynomialRing(F, 'x')
-        if P.degree() == 1:
+        K = P.field()
+        degree = P.degree()
+        if degree == 1:
             f = R.gen()
-            polynomials = [[x] for x in P.coordinates()]
         else:
-            f = P.field().defining_polynomial()
+            f = K.defining_polynomial()
             if not f.is_monic() or p.divides(f.denominator()):
                 return None
             f = R(f)
-            polynomials = [x.list() for x in P.coordinates()]
-        if any(p.divides(c.denominator()) for x in polynomials for c in x):
-            return None
-        return f, [R([F(c) for c in x]) for x in polynomials]
+        coordinates = [K(c) for c in P.coordinates()]
+        if self._hyperelliptic:
+            weights = [1, self._genus + 1, 1]
+        else:
+            weights = [1] * len(coordinates)
+        linear = [c for c, w in zip(coordinates, weights) if w == 1]
+        generator = Random(0)
+        combinations = (sum(generator.randrange(p) * c for c in linear) for _ in range(SCALINGS))
+        for scale in chain([K.one()], linear, combinations):
+            if not scale:
+                continue
+            scaled = [c / scale**w for c, w in zip(coordinates, weights)]
+            polynomials = [c.list() if degree > 1 else [c] for c in scaled]
+            if any(p.divides(c.denominator()) for x in polynomials for c in x):
+                continue
+            result = [R([F(c) for c in x]) for x in polynomials]
+            # the points must not be zero modulo p
+            h = f
+            for x, w in zip(result, weights):
+                if w == 1:
+                    h = h.gcd(x)
+            if h.degree() == 0:
+                return f, result
+        return None
 
     def _rational_point(self, P):
         r"""
@@ -296,14 +344,166 @@ class JacobianModP(SageObject):
             return None
         f, coordinates = reduction
         for r in f.roots(multiplicities=False):
-            c = [x(r) for x in coordinates]
-            if self._hyperelliptic:
-                x = self._hyperelliptic_series(c)
-            else:
-                x = self._canonical_series(c)
+            x = self._point_from_coordinates([x(r) for x in coordinates])
             if x is not None:
-                return [matrix(self._field, [y.padded_list(self._prec)]).row(0) for y in x]
+                return x
         return None
+
+    def _point_from_coordinates(self, c):
+        r"""
+        Return a point with coordinates in `\GF{p}[[t]]`, whose value at `t = 0` is the
+        point with the coordinates ``c``.
+
+        OUTPUT: a list of vectors that contain the coefficients of the power series, or
+        ``None`` if it is not possible, see :meth:`_hyperelliptic_series` and
+        :meth:`_canonical_series`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.jacobian import JacobianModP
+            sage: J = JacobianModP(Gamma_sp_plus(11), 7)
+            sage: [x[:4] for x in J._point_from_coordinates([GF(7)(a) for a in (1, -3, 1)])]
+            [(1, 1, 0, 0), (4, 6, 6, 2), (1, 0, 0, 0)]
+        """
+        if self._hyperelliptic:
+            x = self._hyperelliptic_series(c)
+        else:
+            x = self._canonical_series(c)
+        if x is None:
+            return None
+        return [matrix(self._field, [y.padded_list(self._prec)]).row(0) for y in x]
+
+    def _closed_points(self, degree):
+        r"""
+        Iterate over closed points of the curve modulo `p`.
+
+        INPUT:
+
+        - ``degree`` -- `1` or `2`; the degree of the closed points
+
+        OUTPUT: pairs `(f, x)`, where `f` is an irreducible polynomial of degree
+        ``degree``, and `x` is a list of polynomials; their values at the zeros of `f`
+        are the coordinates of the points, see :meth:`_divisor_class`
+
+        If the curve is hyperelliptic, then all closed points are returned. Otherwise
+        all points with coordinates in `\GF{p}` are returned, and the closed points of
+        degree two whose ratio `x_1/x_0` of the first two coordinates is in `\GF{p}` or
+        infinite. They are the zeros of the equations of the canonical model and of a
+        hyperplane `x_1 = t x_0`.
+
+        EXAMPLES:
+
+        The coordinates of the points of a hyperelliptic curve `y^2 + h(x) y = f(x)` of
+        genus `g` are weighted projective coordinates; the weights are `1`, `g + 1` and
+        `1`::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.jacobian import JacobianModP
+            sage: J = JacobianModP(Gamma_sp_plus(11), 5)
+            sage: list(J._closed_points(1))
+            [(x, [1, 0, 0]),
+             (x, [1, 4, 0]),
+             (x, [0, 0, 1]),
+             (x, [0, 4, 1]),
+             (x + 1, [4, 4, 1]),
+             (x + 1, [4, 1, 1]),
+             (x + 4, [1, 4, 1]),
+             (x + 4, [1, 2, 1])]
+            sage: X = Gamma_sp_plus(11).hyperelliptic_model().change_ring(GF(5))
+            sage: X.count_points(2)
+            [8, 36]
+            sage: points = list(J._closed_points(2)); len(points)
+            14
+            sage: f, (x, y, z) = points[-1]; f, x, y, z
+            (x^2 + 4*x + 2, x, 4*x + 4, 1)
+            sage: K.<a> = GF(5).extension(f)
+            sage: X.defining_polynomial()(x(a), y(a), z(a))
+            0
+
+        A curve of genus six::
+
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: J = JacobianModP(G, 3)
+            sage: list(J._closed_points(1))
+            [(x, [1, 1, 0, 2, 0, 0]),
+             (x, [1, 1, 0, 1, 0, 0]),
+             (x, [1, 1, 2, 0, 0, 0]),
+             (x, [1, 1, 2, 2, 0, 0])]
+            sage: f, x = next(J._closed_points(2)); f, x
+            (x^2 + 2*x + 2, [1, 0, 2*x + 2, 2, 2, 2*x])
+            sage: K.<a> = GF(9, modulus=f)
+            sage: [F.change_ring(K)(*(y(a) for y in x)) for F in G.canonical_model().defining_polynomials()]
+            [0, 0, 0, 0, 0, 0]
+        """
+        F, g, p = self._field, self._genus, self._p
+        R = PolynomialRing(F, 'x')
+        t = R.gen()
+        if self._hyperelliptic:
+            f, h = (R(P.list()) for P in self._heegner._curve.hyperelliptic_polynomials())
+            # the y-coordinates of the points at infinity are the zeros of this polynomial
+            Y = R([-f[2*g + 2], h[g + 1], 1])
+            if degree == 1:
+                for y in Y.roots(multiplicities=False):
+                    yield t, [R.one(), R(y), R.zero()]
+            elif Y.is_irreducible():
+                yield Y, [R.one(), t, R.zero()]
+            # the degree of the x-coordinate is e
+            for e in sorted({1, degree}):
+                for u in R.polynomials(max_degree=e - 1):
+                    u += t**e
+                    if not u.is_irreducible():
+                        continue
+                    K = F.extension(u, 'a') if e > 1 else F
+                    r = K.gen() if e > 1 else -u[0]
+                    x = t if e > 1 else R(r)
+                    Y = PolynomialRing(K, 'y')([-f(r), h(r), 1])
+                    if e == degree:
+                        for y in Y.roots(multiplicities=False):
+                            yield u, [x, R(y.polynomial().list()) if e > 1 else R(y), R.one()]
+                    elif Y.is_irreducible():
+                        yield R(Y.list()), [x, t, R.one()]
+            return
+        equations = [P.change_ring(F) for P in self._heegner._curve.defining_polynomials()]
+        S = equations[0].parent()
+        x = S.gens()
+        K = GF(p**degree, 'a') if degree > 1 else F
+        modulus = R(K.modulus().list()) if degree > 1 else t
+        # The points are normalised such that the first nonzero coordinate is 1.
+        fibers = [[x[0] - 1, x[1] - a] for a in F]
+        fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, g)]
+        seen = set()
+        for fiber in fibers:
+            for P in S.ideal(equations + fiber).variety(K):
+                c = tuple(P[y] for y in x)
+                if degree == 1:
+                    yield t, [R(a) for a in c]
+                elif not all(a in F for a in c) and tuple(a**p for a in c) not in seen:
+                    seen.add(c)
+                    yield modulus, [R(a.polynomial().list()) for a in c]
+
+    def _point_classes(self):
+        r"""
+        Iterate over the classes of `P - dc`, where `P` is a closed point of degree `d`
+        of the curve modulo `p`, and `c` is the point that is used for power series.
+
+        The closed points are returned by :meth:`_closed_points`; first those of degree
+        one, then those of degree two.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.jacobian import JacobianModP
+            sage: J = JacobianModP(Gamma_sp_plus(11), 5)
+            sage: orders = [J.element_order(x) for x in J._point_classes()]
+            sage: len(orders), lcm(orders), J.order()
+            (22, 45, 45)
+        """
+        for degree in (1, 2):
+            for f, x in self._closed_points(degree):
+                y = self._divisor_class(f, x)
+                if y is not None:
+                    yield y
 
     def _hyperelliptic_series(self, c):
         r"""
@@ -1064,4 +1264,50 @@ def jacobian_order(group, p):
         E = A.eigensystem()
         n = 1 - E.eigenvalue(p) + p * E.diamond_eigenvalue(p)
         result *= ZZ(n.norm())**E.multiplicity()
+    return result
+
+
+def frobenius_polynomial(group, p):
+    r"""
+    Return the characteristic polynomial of the Frobenius endomorphism of the Jacobian
+    of a modular curve modulo ``p``.
+
+    INPUT:
+
+    - ``group`` -- a group, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+      all units
+
+    - ``p`` -- prime number that does not divide the level
+
+    ALGORITHM:
+
+    The polynomial is `\prod_f (x^2 - a_p(f) x + p \chi_f(p))`, where `f` runs through
+    the eigenforms of weight two, and `\chi_f` is the character of `f`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.jacobian import frobenius_polynomial, jacobian_order
+        sage: G = GammaG(Gamma1(13))
+        sage: frobenius_polynomial(G, 5)
+        x^4 - 7*x^2 + 25
+        sage: G.hyperelliptic_model().change_ring(GF(5)).frobenius_polynomial()
+        x^4 - 7*x^2 + 25
+        sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+        sage: frobenius_polynomial(G, 3)(1) == jacobian_order(G, 3)
+        True
+    """
+    R = PolynomialRing(ZZ, 'x')
+    x = R.gen()
+    result = R.one()
+    for A in group._cuspidal_symbols().decomposition():
+        E = A.eigensystem()
+        a = E.eigenvalue(p)
+        c = p * E.diamond_eigenvalue(p)
+        if E.degree() == 1:
+            f = x**2 - ZZ(a)*x + ZZ(c)
+        else:
+            Ma, Mc = a.matrix(), c.matrix()
+            f = R((x**2 * matrix.identity(Ma.nrows()) - x*Ma + Mc).det())
+        result *= f**E.multiplicity()
     return result

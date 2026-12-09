@@ -1055,6 +1055,30 @@ class HeegnerPoints(SageObject):
             [(1 : -1 : 0),
              {(-a^4 + 4*a^2 - 1 : 3*a^4 + 3*a^3 - 13*a^2 - 8*a + 1 : 1) | a^5 - a^4 - 4*a^3 + 3*a^2 + 3*a - 1 = 0}]
         """
+        return sorted(self._cusp_points(), key=lambda P: P.degree())
+
+    @cached_method
+    def _cusp_points(self):
+        r"""
+        Return the closed points that consist of cusps, in the order of the
+        representatives of the orbits of the Galois group on the cusps.
+
+        The representatives are returned by the method ``_cusps_up_to_conjugation``
+        of :class:`~modsym_gl2.modular_forms.CuspForms`. The orbits are the orbits of
+        `G` on the cusps.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.heegner import HeegnerPoints
+            sage: H = HeegnerPoints(GammaG(Gamma1(16)))
+            sage: H._space._cusps_up_to_conjugation()
+            [(1, 0), (0, 1), (1, 2), (1, 4), (1, 8), (3, 16), (3, 8), (5, 16), (7, 16)]
+            sage: [P.degree() for P in H._cusp_points()]
+            [1, 4, 2, 2, 1, 1, 1, 1, 1]
+            sage: [P.degree() for P in H.cusps()]
+            [1, 1, 1, 1, 1, 1, 2, 2, 4]
+        """
         S = self._space
         E = S._eisenstein()
         K = CyclotomicField(E.level())
@@ -1079,7 +1103,7 @@ class HeegnerPoints(SageObject):
             else:
                 raise ArithmeticError("the coordinates of the cusps could not be found")
             result.append(ClosedPoint(self._curve, P[1], 0, P[0]))
-        return sorted(result, key=lambda P: P.degree())
+        return result
 
     def points(self, bound, max_degree=None, cusps=False):
         r"""
