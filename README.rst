@@ -12,7 +12,8 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G, and its map to the j-line;
+- equations for the modular curve X_G, its map to the j-line, and the maps X_G → X_H
+  between modular curves;
 
 - Heegner points on X_G, divisors that generate a subgroup of finite index of J(ℚ),
   where J is the Jacobian of X_G, and the torsion subgroup of J(ℚ).
@@ -221,6 +222,50 @@ J(𝔽_p) give an upper bound for the torsion subgroup, and their group structur
 information.
 
 
+Maps between modular curves
+---------------------------
+
+If c G c⁻¹ is contained in ±H for a matrix c, then there is a map X_G → X_H over ℚ that
+does not change the j-invariants. It is given by polynomials in the coordinates of the
+models. The group of X_{D₁₀}(11) is contained in the normaliser of the split Cartan
+subgroup, so X_{D₁₀}(11) is a double cover of X_sp⁺(11), which has genus two::
+
+    sage: pi = G.map_to(Gamma_sp_plus(11))
+    sage: pi.degree()
+    2
+    sage: X, Y, Z = pi.defining_polynomials()
+    sage: X, Z
+    (-33*x1, 33*x0 - 33*x1)
+
+The coordinates x, y, z of the hyperelliptic curve have the weights 1, 3, 1, and Y is a
+cubic polynomial. The inverse images of rational points are points of low degree. Here
+they are the six quadratic points in Table 1 of the paper::
+
+    sage: for Q in pi.codomain().rational_points(bound=10):
+    ....:     print(Q, pi.inverse_image(Q))
+    (1 : 0 : 0) [{(2 : 2 : 1/2*a - 1 : 1 : 0 : 0) | a^2 - 22 = 0}]
+    (1 : -1 : 0) [{(1/3*a : 1/3*a : -1/3*a + 1 : 1 : 0 : 0) | a^2 - a + 3 = 0}]
+    (0 : -1 : 1) [{(1/2*a - 5 : 0 : 0 : 1/2*a - 4 : 1/2*a - 4 : 1) | a^2 - a - 52 = 0}]
+    (0 : 0 : 1) [{(-1/8*a - 21/8 : 0 : -1/4*a - 5/4 : -1/4*a - 9/4 : -1/4*a - 9/4 : 1) | a^2 - a - 118 = 0}]
+    (1 : -3 : 1) [{(0 : a - 4 : -1 : 0 : -a + 5 : 1) | a^2 - a - 19 = 0}]
+    (1 : -1 : 1) [{(0 : a - 4 : -1 : 0 : a - 7 : 1) | a^2 - a - 19 = 0}]
+
+The method ``conjugators`` returns one matrix c for each map X_G → X_H. The maps from X_G
+to itself are the automorphisms that come from the normaliser of G::
+
+    sage: G.conjugators(G)
+    [
+    [1 0]  [ 0 10]
+    [0 1], [ 1  0]
+    ]
+    sage: w = G.map_to(G, [0, -1, 1, 0])
+    sage: w.defining_polynomials()
+    [x0, x1, -x1 - x2, x0 - x3, x0 - x1 - x4, -x0 + x1 - x5]
+
+The genus of X_H must be at least two. Maps that change the j-invariant, such as the
+Atkin–Lehner involutions of X₀(N), are not of this kind.
+
+
 What you should know
 --------------------
 
@@ -298,6 +343,8 @@ The divisors on modular curves are compared with the function fields of Sage. Th
 j-invariants of the points modulo prime numbers are compared with the action of Frobenius
 on torsion points of elliptic curves, those of Heegner points with Hilbert class
 polynomials, and those of the points of low degree in the LMFDB with the values there.
+The maps between modular curves must not change these j-invariants, and they must map
+Heegner points to Heegner points.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature.
 
@@ -325,6 +372,9 @@ Files
 
 ``j_map.py``
     the map from a modular curve to the j-line
+
+``maps.py``
+    maps between modular curves
 
 ``heegner.py``
     Heegner points

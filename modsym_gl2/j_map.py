@@ -133,7 +133,196 @@ from .modular_forms import CuspForms
 MIN_DIMENSION = 8
 
 
-class JMap(SageObject):
+class MapFromModularCurve(SageObject):
+    r"""
+    Base class of the maps whose domain is a model of a modular curve.
+
+    The model is the one that is returned by
+    :meth:`~modsym_gl2.group.GammaG_class.canonical_model`, or by
+    :meth:`~modsym_gl2.group.GammaG_class.hyperelliptic_model` if the curve is
+    hyperelliptic. This class handles the points of the model. See :class:`JMap` and
+    :class:`~modsym_gl2.maps.ModularCurveMap`.
+    """
+    def _set_domain(self, group, names):
+        r"""
+        Set the model of the modular curve and its equations.
+
+        INPUT:
+
+        - ``group`` -- a group, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+          all units, and its genus must be at least two
+
+        - ``names`` -- string; the names of the coordinates, if the curve is not hyperelliptic
+
+        OUTPUT: the polynomial ring over `\ZZ` that contains the equations of the model
+
+        If the curve is hyperelliptic, then the coordinates are `x, y, z`, with the weights
+        `1, g + 1, 1`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: j = GammaG(Gamma0(37)).j_map()
+            sage: j._equations
+            [x^6 + 3*x^5*z + 6*x^4*z^2 + 7*x^3*z^3 + 5*x^2*z^4 + 2*x*z^5 + y*z^3 + y^2]
+            sage: j._linear, j._genus
+            ([0, 2], 2)
+        """
+        self._group = group
+        self._curve, self._transformation = group._model()
+        self._hyperelliptic = hasattr(self._curve, 'hyperelliptic_polynomials')
+        g = self._genus = self._transformation.nrows()
+        if self._hyperelliptic:
+            R = PolynomialRing(ZZ, 'x,y,z')
+            x, y, z = R.gens()
+            f, h = (R.sum(ZZ(c) * x**i * z**(n - i) for i, c in enumerate(p.list()))
+                    for p, n in zip(self._curve.hyperelliptic_polynomials(), (2*g + 2, g + 1)))
+            self._equations = [y**2 + h*y - f]
+            # the numbers of the coordinates of weight one; the weight of y is g + 1
+            self._linear = [0, 2]
+        else:
+            P = ProjectiveSpace(g - 1, QQ, names)
+            self._curve = P.subscheme([f(*P.gens()) for f in self._curve.defining_polynomials()])
+            R = P.coordinate_ring().change_ring(ZZ)
+            self._equations = [R(f) for f in self._curve.defining_polynomials()]
+            self._linear = list(range(g))
+        return R
+
+    def domain(self):
+        r"""
+        Return the model of the modular curve.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns_plus(13).j_map('x,y,z').domain()
+            Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+            x^3*y - x*y^3 + 2*x^3*z - 2*x^2*y*z + 2*x*y^2*z - y^3*z + y^2*z^2 - x*z^3
+            sage: Gamma_ns_plus(16).j_map().domain()
+            Hyperelliptic Curve over Rational Field defined by y^2 = x^6 - 3*x^4 + x^2 + 1
+        """
+        return self._curve
+
+    def _coordinates(self, P):
+        r"""
+        Return the coordinates of a point, as a list of elements of a field.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: j = Gamma_ns_plus(13).j_map()
+            sage: j._coordinates([2, 2, 0])
+            [2, 2, 0]
+            sage: j._coordinates(Gamma_ns_plus(13).heegner_points(-20)[0])
+            [a - 1, a - 1, 1]
+            sage: GammaG(Gamma0(37)).j_map()._coordinates([-1, 0])
+            [-1, 0, 1]
+
+        TESTS::
+
+            sage: for P in ([1, 2, 3], [0, 0, 0], [1, 1], [GF(13)(1), 1, 0]):
+            ....:     try:
+            ....:         j._coordinates(P)
+            ....:     except ValueError as error:
+            ....:         print(error)
+            the point is not on the modular curve
+            the point is not on the modular curve
+            the point is not on the modular curve
+            the characteristic of the field must not be 13
+        """
+        P = vector(P.coordinates() if isinstance(P, ClosedPoint) else list(P))
+        K = P.base_ring().fraction_field()
+        p = K.characteristic()
+        if p and self._group.level() % p == 0:
+            raise ValueError(f"the characteristic of the field must not be {p}")
+        P = [K(x) for x in P]
+        if self._hyperelliptic and len(P) == 2:
+            P.append(K(1))
+        if (len(P) != self._equations[0].parent().ngens() or not any(P[i] for i in self._linear)
+                or any(f(*P) for f in self._equations)):
+            raise ValueError("the point is not on the modular curve")
+        return P
+
+    def _nearby_point(self, P, prec):
+        r"""
+        Return the coordinates of a point that is close to a point.
+
+        INPUT:
+
+        - ``P`` -- list of elements of a field, the coordinates of a point; the characteristic
+          of the field must be zero, or the number of its elements must be a prime number
+
+        - ``prec`` -- positive integer
+
+        OUTPUT: a list of coordinates. If the characteristic is zero, then they are power
+        series in a local parameter `t`, modulo `t^n`, where `n` is ``prec``. If the field has
+        `p` elements, then they are integers modulo `p^n`.
+
+        ALGORITHM:
+
+        One coordinate is constant. By the implicit function theorem, we can choose one of the
+        other coordinates, and then the remaining ones are determined by the equations. We
+        compute them with Newton's method.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: j = Gamma_ns_plus(13).j_map()
+            sage: x = j._nearby_point(j._coordinates([1, 1, 0]), 4); x
+            [1 + O(t^4), 1 + 1/2*t - 1/8*t^2 + 1/16*t^3 + O(t^4), t + O(t^4)]
+            sage: j._equations[0](*x)
+            O(t^4)
+            sage: x = j._nearby_point(j._coordinates([GF(7)(1), 1, 0]), 4)
+            sage: j._equations[0](*x), x[0].parent()
+            (0, Ring of integers modulo 2401)
+            sage: [c % 7 for c in x]
+            [1, 1, 0]
+
+        Points on a hyperelliptic curve::
+
+            sage: j = Gamma_sp_plus(11).j_map()
+            sage: x = j._nearby_point(j._coordinates([0, 0]), 4); x
+            [-1/2*t + 1/16*t^3 + O(t^4), t + O(t^4), 1 + O(t^4)]
+            sage: j._equations[0](*x)
+            O(t^4)
+            sage: x = j._nearby_point(j._coordinates([1, -1, 0]), 4); x
+            [1 + O(t^4), -1 + t - t^2 + O(t^4), t + O(t^4)]
+            sage: j._equations[0](*x)
+            O(t^4)
+        """
+        K = P[0].parent()
+        p = K.characteristic()
+        if p and K.cardinality() != p:
+            raise NotImplementedError("the number of elements of the field must be a prime number")
+        variables = self._equations[0].parent().gens()
+        constant = next(i for i in self._linear if P[i])
+        others = [i for i in range(len(P)) if i != constant]
+        J = matrix(K, [[f.derivative(variables[i])(*P) for i in others] for f in self._equations])
+        rows, columns = J.pivot_rows(), J.pivots()
+        if len(rows) != len(others) - 1:
+            raise ValueError("the model of the modular curve is singular at this point")
+        equations = [self._equations[i] for i in rows]
+        dependent = [others[k] for k in columns]
+        free, = set(others).difference(dependent)
+        inverse = J.matrix_from_rows_and_columns(rows, columns).inverse()
+        if p:
+            R = Zmod(p**prec)
+            x = [R(c.lift()) for c in P]
+            x[free] += p * R.random_element()
+            inverse = inverse.lift()
+        else:
+            R = PowerSeriesRing(K, 't', default_prec=prec)
+            x = [R(c, prec) for c in P]
+            x[free] += R.gen()
+        inverse = inverse.change_ring(R)
+        for _ in range(1, prec):
+            error = inverse * vector(R, [f(*x) for f in equations])
+            for i, c in zip(dependent, error):
+                x[i] -= c
+        return x
+
+
+class JMap(MapFromModularCurve):
     r"""
     The map from a modular curve to the `j`-line.
 
@@ -172,28 +361,11 @@ class JMap(SageObject):
             ...
             ValueError: the genus of the modular curve must be at least 2, it is 1
         """
-        self._group = group
-        self._curve, T = group._model()
-        self._hyperelliptic = hasattr(self._curve, 'hyperelliptic_polynomials')
-        g = T.nrows()
-        if self._hyperelliptic:
-            R = PolynomialRing(ZZ, 'x,y,z')
-            x, y, z = R.gens()
-            f, h = (R.sum(ZZ(c) * x**i * z**(n - i) for i, c in enumerate(p.list()))
-                    for p, n in zip(self._curve.hyperelliptic_polynomials(), (2*g + 2, g + 1)))
-            self._equations = [y**2 + h*y - f]
-            # the numbers of the coordinates of weight one; the weight of y is g + 1
-            self._linear = [0, 2]
-            # the degree of the divisor of a polynomial of degree one, and the degree of the
-            # polynomials that belong to differentials
-            degree, weight = 2, g - 1
-        else:
-            P = ProjectiveSpace(g - 1, QQ, names)
-            self._curve = P.subscheme([f(*P.gens()) for f in self._curve.defining_polynomials()])
-            R = P.coordinate_ring().change_ring(ZZ)
-            self._equations = [R(f) for f in self._curve.defining_polynomials()]
-            self._linear = list(range(g))
-            degree, weight = 2*g - 2, 1
+        R = self._set_domain(group, names)
+        g = self._genus
+        # the degree of the divisor of a polynomial of degree one, and the degree of the
+        # polynomials that belong to differentials
+        degree, weight = (2, g - 1) if self._hyperelliptic else (2*g - 2, 1)
         # the number of poles of the Eisenstein series of weight 2*k
         even = group.to_even_subgroup()
         cusps, nu2, nu3 = even.ncusps(), even.nu2(), even.nu3()
@@ -256,21 +428,6 @@ class JMap(SageObject):
             True
         """
         return hash((JMap, self._group))
-
-    def domain(self):
-        r"""
-        Return the model of the modular curve.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: Gamma_ns_plus(13).j_map('x,y,z').domain()
-            Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
-            x^3*y - x*y^3 + 2*x^3*z - 2*x^2*y*z + 2*x*y^2*z - y^3*z + y^2*z^2 - x*z^3
-            sage: Gamma_ns_plus(16).j_map().domain()
-            Hyperelliptic Curve over Rational Field defined by y^2 = x^6 - 3*x^4 + x^2 + 1
-        """
-        return self._curve
 
     def degree(self):
         r"""
@@ -425,46 +582,6 @@ class JMap(SageObject):
             x, y = self._limit(P, prec)
         return x / y if y else infinity
 
-    def _coordinates(self, P):
-        r"""
-        Return the coordinates of a point, as a list of elements of a field.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: j = Gamma_ns_plus(13).j_map()
-            sage: j._coordinates([2, 2, 0])
-            [2, 2, 0]
-            sage: j._coordinates(Gamma_ns_plus(13).heegner_points(-20)[0])
-            [a - 1, a - 1, 1]
-            sage: GammaG(Gamma0(37)).j_map()._coordinates([-1, 0])
-            [-1, 0, 1]
-
-        TESTS::
-
-            sage: for P in ([1, 2, 3], [0, 0, 0], [1, 1], [GF(13)(1), 1, 0]):
-            ....:     try:
-            ....:         j._coordinates(P)
-            ....:     except ValueError as error:
-            ....:         print(error)
-            the point is not on the modular curve
-            the point is not on the modular curve
-            the point is not on the modular curve
-            the characteristic of the field must not be 13
-        """
-        P = vector(P.coordinates() if isinstance(P, ClosedPoint) else list(P))
-        K = P.base_ring().fraction_field()
-        p = K.characteristic()
-        if p and self._group.level() % p == 0:
-            raise ValueError(f"the characteristic of the field must not be {p}")
-        P = [K(x) for x in P]
-        if self._hyperelliptic and len(P) == 2:
-            P.append(K(1))
-        if (len(P) != self._equations[0].parent().ngens() or not any(P[i] for i in self._linear)
-                or any(f(*P) for f in self._equations)):
-            raise ValueError("the point is not on the modular curve")
-        return P
-
     def _fraction(self, P):
         r"""
         Return the numerator and the denominator of the `j`-invariant.
@@ -529,84 +646,6 @@ class JMap(SageObject):
             return (K(x // p**v), K(y // p**v)) if v < prec else (K(0), K(0))
         v = min(x.valuation(), y.valuation())
         return (x[v], y[v]) if v < min(x.prec(), y.prec()) else (K(0), K(0))
-
-    def _nearby_point(self, P, prec):
-        r"""
-        Return the coordinates of a point that is close to a point.
-
-        INPUT:
-
-        - ``P`` -- list of elements of a field, the coordinates of a point; the characteristic
-          of the field must be zero, or the number of its elements must be a prime number
-
-        - ``prec`` -- positive integer
-
-        OUTPUT: a list of coordinates. If the characteristic is zero, then they are power
-        series in a local parameter `t`, modulo `t^n`, where `n` is ``prec``. If the field has
-        `p` elements, then they are integers modulo `p^n`.
-
-        ALGORITHM:
-
-        One coordinate is constant. By the implicit function theorem, we can choose one of the
-        other coordinates, and then the remaining ones are determined by the equations. We
-        compute them with Newton's method.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: j = Gamma_ns_plus(13).j_map()
-            sage: x = j._nearby_point(j._coordinates([1, 1, 0]), 4); x
-            [1 + O(t^4), 1 + 1/2*t - 1/8*t^2 + 1/16*t^3 + O(t^4), t + O(t^4)]
-            sage: j._equations[0](*x)
-            O(t^4)
-            sage: x = j._nearby_point(j._coordinates([GF(7)(1), 1, 0]), 4)
-            sage: j._equations[0](*x), x[0].parent()
-            (0, Ring of integers modulo 2401)
-            sage: [c % 7 for c in x]
-            [1, 1, 0]
-
-        Points on a hyperelliptic curve::
-
-            sage: j = Gamma_sp_plus(11).j_map()
-            sage: x = j._nearby_point(j._coordinates([0, 0]), 4); x
-            [-1/2*t + 1/16*t^3 + O(t^4), t + O(t^4), 1 + O(t^4)]
-            sage: j._equations[0](*x)
-            O(t^4)
-            sage: x = j._nearby_point(j._coordinates([1, -1, 0]), 4); x
-            [1 + O(t^4), -1 + t - t^2 + O(t^4), t + O(t^4)]
-            sage: j._equations[0](*x)
-            O(t^4)
-        """
-        K = P[0].parent()
-        p = K.characteristic()
-        if p and K.cardinality() != p:
-            raise NotImplementedError("the number of elements of the field must be a prime number")
-        variables = self._equations[0].parent().gens()
-        constant = next(i for i in self._linear if P[i])
-        others = [i for i in range(len(P)) if i != constant]
-        J = matrix(K, [[f.derivative(variables[i])(*P) for i in others] for f in self._equations])
-        rows, columns = J.pivot_rows(), J.pivots()
-        if len(rows) != len(others) - 1:
-            raise ValueError("the model of the modular curve is singular at this point")
-        equations = [self._equations[i] for i in rows]
-        dependent = [others[k] for k in columns]
-        free, = set(others).difference(dependent)
-        inverse = J.matrix_from_rows_and_columns(rows, columns).inverse()
-        if p:
-            R = Zmod(p**prec)
-            x = [R(c.lift()) for c in P]
-            x[free] += p * R.random_element()
-            inverse = inverse.lift()
-        else:
-            R = PowerSeriesRing(K, 't', default_prec=prec)
-            x = [R(c, prec) for c in P]
-            x[free] += R.gen()
-        inverse = inverse.change_ring(R)
-        for _ in range(1, prec):
-            error = inverse * vector(R, [f(*x) for f in equations])
-            for i, c in zip(dependent, error):
-                x[i] -= c
-        return x
 
 
 class Coordinates:

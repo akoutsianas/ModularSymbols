@@ -1532,6 +1532,271 @@ class GammaG_class(CongruenceSubgroupBase):
         return JMap(self, names)
 
     ###########################################################################
+    # maps between modular curves
+    ###########################################################################
+
+    def map_to(self, H, c=None, names='x'):
+        r"""
+        Return the map from the modular curve `X_G` to the modular curve `X_H` that belongs
+        to a matrix `c` such that `c G c^{-1}` is contained in `\pm H`.
+
+        On modular functions the map is `\phi \mapsto \phi * c`. It does not change the
+        `j`-invariant. If `G` is contained in `H` and `c = 1`, then it is the natural map. If
+        `H = G`, then it is an automorphism of `X_G`. See :mod:`modsym_gl2.maps`.
+
+        INPUT:
+
+        - ``H`` -- a group, or anything accepted by :func:`GammaG`; its determinants must be
+          all units, and the genus of its modular curve must be at least two
+
+        - ``c`` -- a matrix modulo the level of `H` (default: the identity if `G` is
+          contained in `\pm H`, otherwise the first matrix that is returned by
+          :meth:`conjugators`)
+
+        - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if
+          the curve is not hyperelliptic
+
+        OUTPUT: a map from the model of `X_G` to the model of `X_H`; the models are those
+        returned by :meth:`canonical_model`, or by :meth:`hyperelliptic_model` if the curve
+        is hyperelliptic
+
+        EXAMPLES:
+
+        The map from `X_{\mathrm{ns}}(13)` to `X_{\mathrm{ns}}^+(13)` is given by linear
+        forms in the coordinates of the canonical models::
+
+            sage: from modsym_gl2.all import *
+            sage: pi = Gamma_ns(13).map_to(Gamma_ns_plus(13)); pi
+            Map from the modular curve of Congruence Subgroup Gamma_ns(13) to the modular curve of Congruence Subgroup Gamma_ns+(13)
+            sage: pi.defining_polynomials()
+            [-2*x2 - x4, -2*x0 + x1 - 2*x2 - x4 - 2*x5 - x6, -x3 - x4 - 2*x5 - 2*x7]
+            sage: pi.degree()
+            2
+
+        Both curves of the map `X_0(46) \to X_0(23)` are hyperelliptic. The four rational
+        cusps of `X_0(46)` map to the two rational cusps of `X_0(23)`::
+
+            sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23))
+            sage: [pi(P) for P in ([1, 2], [1, -6], [1, 0, 0], [1, -1, 0])]
+            [(1 : 0 : 0), (1 : -1 : 0), (1 : -1 : 0), (1 : 0 : 0)]
+
+        TESTS::
+
+            sage: GammaG(Gamma0(46)).map_to(Gamma_ns_plus(13))
+            Traceback (most recent call last):
+            ...
+            ValueError: G is not contained in a conjugate of H
+            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13), [1, 1, 0, 1])
+            Traceback (most recent call last):
+            ...
+            ValueError: c*G*c^(-1) is not contained in H for c = [1, 1, 0, 1]
+        """
+        H = GammaG(H)
+        M = int(H.level())
+        gens = self._gl2_gens_modulo(M)
+        if c is None:
+            c = gl2_one(M)
+            if not H._contains_conjugates(c, gens):
+                c = self.conjugators(H)
+                if not c:
+                    raise ValueError("G is not contained in a conjugate of H")
+                c = c[0]
+        c = gl2_tuple(c, M)
+        if not H._contains_conjugates(c, gens):
+            raise ValueError(f"c*G*c^(-1) is not contained in H for c = {list(c)}")
+        return self._map_to(H, c, names)
+
+    @cached_method
+    def _map_to(self, H, c, names):
+        r"""
+        Return the map that is returned by :meth:`map_to`.
+
+        INPUT:
+
+        - ``H`` -- a group
+
+        - ``c`` -- 4-tuple of integers modulo the level of `H`
+
+        - ``names`` -- string
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_ns(13)
+            sage: G._map_to(Gamma_ns_plus(13), (1, 0, 0, 1), 'x') is G.map_to(Gamma_ns_plus(13))
+            True
+        """
+        from .maps import ModularCurveMap
+        return ModularCurveMap(self, H, c, names)
+
+    def conjugators(self, H):
+        r"""
+        Return matrices `c` such that `c G c^{-1}` is contained in `\pm H`.
+
+        Each of them gives a map from the modular curve `X_G` to the modular curve `X_H`, see
+        :meth:`map_to`. Two matrices give the same map if and only if they are in the same
+        coset `\pm H c`. The result contains one matrix in each of these cosets.
+
+        If `H` is equal to `G`, then the matrices are representatives of the cosets of `\pm G`
+        in its normaliser. They give the automorphisms of `X_G` that come from `\GL_2(\ZZ/N\ZZ)`.
+
+        INPUT:
+
+        - ``H`` -- a group, or anything accepted by :func:`GammaG`
+
+        OUTPUT: a list of matrices modulo the level of `H`. If `G` is contained in `\pm H`,
+        then the identity is the first one.
+
+        EXAMPLES:
+
+        The points of the modular curve `X_{\mathrm{sp}}(11)` belong to elliptic curves with
+        two subgroups of order `11`. The automorphism that comes from the normaliser exchanges
+        them::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_sp(11).conjugators(Gamma_sp(11))
+            [
+            [1 0]  [ 0 10]
+            [0 1], [ 1  0]
+            ]
+
+        The diamond operators are automorphisms of `X_1(13)`::
+
+            sage: G = GammaG(Gamma1(13))
+            sage: G.conjugators(G)
+            [
+            [1 0]  [11  0]  [ 9  0]  [ 5  0]  [10  0]  [ 7  0]
+            [0 1], [ 0 12], [ 0 12], [ 0 12], [ 0 12], [ 0 12]
+            ]
+
+        TESTS::
+
+            sage: G = GammaG(Gamma1(13))
+            sage: G.conjugators(Gamma0(13)) == G.conjugators(GammaG(Gamma0(13)).to_even_subgroup())
+            True
+            sage: len(G.conjugators(G)) == G.to_even_subgroup().index() / GammaG(Gamma0(13)).index()
+            True
+        """
+        from sage.matrix.matrix_space import MatrixSpace
+        from sage.structure.sequence import Sequence
+        H = GammaG(H)
+        M = int(H.level())
+        gens = self._gl2_gens_modulo(M)
+        result = []
+        seen = set()
+        for c in H._gl2_coset_representatives():
+            if H._gl2_coset(c) in seen:
+                continue
+            # the coset of -c gives the same map
+            seen.add(H._gl2_coset(tuple(-x % M for x in c)))
+            if H._contains_conjugates(c, gens):
+                result.append(c)
+        MS = MatrixSpace(Zmod(M), 2)
+        return Sequence([MS(list(c)) for c in result], universe=MS, cr=True)
+
+    def normalizer(self):
+        r"""
+        Return the group that is defined by the normaliser of `G` in `\GL_2(\ZZ/N\ZZ)`.
+
+        EXAMPLES:
+
+        The group `D_{10}` of :arxiv:`2501.17602` has index two in the normaliser of the
+        split Cartan subgroup::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.normalizer() == Gamma_sp_plus(11)
+            True
+            sage: Gamma_ns(7).normalizer() == Gamma_ns_plus(7)
+            True
+        """
+        N = int(self.level())
+        gens = list(self._gens)
+        new = []
+        for c in self._gl2_coset_representatives():
+            e = gl2_inv(c, N)
+            if all(_contains(N, self._section, self._table, gl2_mul(gl2_mul(c, g, N), e, N))
+                   for g in gens):
+                new.append(c)
+        return GammaG_class(N, _few_generators(N, gens + new))
+
+    def _gl2_gens_modulo(self, M):
+        r"""
+        Return generators of the image of `G` in `\GL_2(\ZZ/M\ZZ)`, after `G` has been
+        replaced by its inverse image modulo the least common multiple of `M` and the level.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(6))
+            sage: G._gl2_gens_modulo(3)
+            [(1, 1, 0, 1), (2, 0, 0, 1), (1, 0, 0, 2)]
+        """
+        N = int(self.level())
+        L = N * M // gcd(N, M)
+        return [tuple(x % M for x in g) for g in _lift_generators(self._gens, N, L)]
+
+    def _contains_conjugates(self, c, gens):
+        r"""
+        Return whether `\pm G` contains `c x c^{-1}` for all matrices `x` in a list.
+
+        INPUT:
+
+        - ``c`` -- 4-tuple, an invertible matrix modulo the level
+
+        - ``gens`` -- list of 4-tuples, matrices modulo the level
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(5))
+            sage: G._contains_conjugates((1, 0, 0, 1), [(1, 1, 0, 1), (4, 0, 0, 1)])
+            True
+            sage: G._contains_conjugates((0, 1, 1, 0), [(1, 1, 0, 1), (4, 0, 0, 1)])
+            False
+        """
+        N = int(self.level())
+        e = gl2_inv(c, N)
+        for g in gens:
+            x = gl2_mul(gl2_mul(c, g, N), e, N)
+            if not (_contains(N, self._section, self._table, x)
+                    or _contains(N, self._section, self._table, tuple(-y % N for y in x))):
+                return False
+        return True
+
+    def _gl2_coset_representatives(self):
+        r"""
+        Return representatives of the right cosets `G x` in `\GL_2(\ZZ/N\ZZ)`.
+
+        OUTPUT: a list of 4-tuples; the first one is the identity
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(5, [[4, 0, 0, 1], [1, 1, 0, 1]])
+            sage: reps = G._gl2_coset_representatives()
+            sage: len(reps) == G.gl2_index(), reps[0]
+            (True, (1, 0, 0, 1))
+            sage: len({G._gl2_coset(x) for x in reps}) == len(reps)
+            True
+        """
+        N = int(self.level())
+        one = gl2_one(N)
+        if N == 1:
+            return [one]
+        gens = [(1, 1, 0, 1), (0, N - 1, 1, 0)] + [(1, 0, 0, u) for u in _unit_generators(N)]
+        reps = {self._gl2_coset(one)}
+        todo = [one]
+        for x in todo:            # the list grows during the loop
+            for g in gens:
+                y = gl2_mul(x, g, N)
+                key = self._gl2_coset(y)
+                if key not in reps:
+                    reps.add(key)
+                    todo.append(y)
+        return todo
+
+    ###########################################################################
     # the Jacobian of the modular curve
     ###########################################################################
 
