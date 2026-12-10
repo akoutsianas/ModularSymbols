@@ -455,23 +455,14 @@ class TorsionSubgroup(SageObject):
         if r and [n for n in A.relation_matrix().elementary_divisors() if n != 1] != invariants:
             raise ArithmeticError(f"the cuspidal subgroup is wrong modulo {p}, this is a bug")
         try:
-            points = J._point_classes()
-            while A.order() < order:
-                A.append_element(J.multiple(A._cofactor, next(points)))
-        except StopIteration:
-            pass
+            A.complete(order)
         except ValueError as error:
             verbose(f"the group J(F_{p}) is not used: {error}")
             return None
-        if A.order() != order:
-            verbose(f"the group J(F_{p}) is not used: there are not enough points")
-            return None
-        F = GF(ell)
-        R = A.relation_matrix().change_ring(F)
-        # (a, 0) is in the row space of R if and only if a*X = 0
-        X = left_kernel(R.transpose()).transpose()
-        K = VectorSpace(F, r).subspace(left_kernel(X.matrix_from_rows(range(r))).rows())
-        return X.ncols(), K
+        # the images of the cuspidal divisors in A_p/ell*A_p
+        Y = A.quotient_matrix(r)
+        K = VectorSpace(GF(ell), r).subspace(left_kernel(Y).rows())
+        return Y.ncols(), K
 
     @cached_method
     def _two_torsion_rank(self):
@@ -492,6 +483,7 @@ class TorsionSubgroup(SageObject):
             return None
         return two_torsion_rank(self._group._heegner()._curve)
 
+    @cached_method
     def _is_cuspidal(self, ell):
         r"""
         Return whether it is proved that the `\ell`-primary part of the torsion subgroup
@@ -548,6 +540,31 @@ class TorsionSubgroup(SageObject):
                 return True
         return False
 
+    def _is_determined(self, ell):
+        r"""
+        Return whether it is proved that the `\ell`-primary part of the torsion subgroup
+        of `J(\QQ)` is equal to the one of the subgroup of cuspidal divisors.
+
+        This is the case if the `\ell`-primary parts of the order of the subgroup of
+        cuspidal divisors and of the bound :meth:`multiple_of_order` are equal; for
+        example, if `\ell` does not divide this bound, then there is no element of order
+        `\ell`. Otherwise it is tested with :meth:`_is_cuspidal`.
+
+        EXAMPLES:
+
+        The torsion subgroup of `J_0(33)(\QQ)` contains the subgroup of cuspidal divisors,
+        which is isomorphic to `(\ZZ/10\ZZ)^2`, and its order divides `200`. Its
+        `2`-primary part cannot be determined::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.torsion import TorsionSubgroup
+            sage: T = TorsionSubgroup(GammaG(Gamma0(33)))
+            sage: [ell for ell in primes(10) if T._is_determined(ell)]
+            [3, 5, 7]
+        """
+        order = prod(n for n, _ in self.rational_cuspidal_divisor_class_group())
+        return self.multiple_of_order().valuation(ell) == order.valuation(ell) or self._is_cuspidal(ell)
+
     @cached_method
     def gens(self):
         r"""
@@ -568,7 +585,7 @@ class TorsionSubgroup(SageObject):
         if bound % order:
             raise ArithmeticError("the order of the cuspidal subgroup does not divide the bound, this is a bug")
         for ell in bound.prime_factors():
-            if bound.valuation(ell) > order.valuation(ell) and not self._is_cuspidal(ell):
+            if not self._is_determined(ell):
                 raise RuntimeError("the torsion subgroup could not be determined; it contains the subgroup of "
                                    f"cuspidal divisors, which is isomorphic to {_group_name(C)}, and its order "
                                    f"divides {bound}")

@@ -2,17 +2,17 @@
 Tests for Heegner points, and for the rational points on Jacobians of modular curves.
 """
 
-from itertools import combinations, islice
+from itertools import combinations, islice, product
 
 import pytest
 from sage.all import (GF, QQ, Curve, FunctionField, Gamma0, Gamma1, PolynomialRing, QuadraticField,
-                      hilbert_class_polynomial, kronecker, matrix, vector)
+                      hilbert_class_polynomial, kronecker, matrix, prime_range, vector)
 
 from modsym_gl2 import heegner
 from modsym_gl2.all import GammaG, Gamma_ns_plus, Gamma_S4, Gamma_sp_plus
 from modsym_gl2.heegner import ClosedPoint, HeegnerPoints
 from modsym_gl2.jacobian import JacobianModP, jacobian_order
-from modsym_gl2.mordell_weil import MordellWeilGroup
+from modsym_gl2.mordell_weil import MordellWeilGroup, PrimaryPart
 
 # The discriminants of the orders of class number one.
 CLASS_NUMBER_ONE = [-3, -4, -7, -8, -11, -12, -16, -19, -27, -28, -43, -67, -163]
@@ -332,3 +332,112 @@ def test_not_implemented(monkeypatch):
     with pytest.raises(NotImplementedError):
         MordellWeilGroup(GammaG(Gamma1(13))).rank()
     assert MordellWeilGroup(Gamma_sp_plus(11)).rank() == 2
+
+
+###############################################################################
+# saturation
+###############################################################################
+
+def model_points(G, bound=10):
+    """
+    Return the rational points of the model of X_G, as closed points.
+    """
+    X = G._model()[0]
+    return [ClosedPoint(X, list(P), None) for P in X.rational_points(bound=bound)]
+
+
+def multiples(J, ell):
+    """
+    Return the multiples of ell in the ell-primary part of J(F_p), and this part.
+    """
+    A = PrimaryPart(J, ell, 4096)
+    A.complete(ell**J.order().valuation(ell))
+    return {J.multiple(ell, x) for x in A._elements}, A
+
+
+@pytest.mark.parametrize("G, ell, primes", [(Gamma_sp_plus(11), 2, [7, 13, 19]), (Gamma_sp_plus(11), 5, [3, 7, 19]),
+                                            (GammaG(Gamma0(37)), 3, [7, 13, 17])], ids=lambda x: str(x))
+def test_images(G, ell, primes):
+    # the images in J(F_p)/ell*J(F_p), compared with the multiples of ell
+    divisors = [[(1, P), (-1, Q)] for P, Q in combinations(model_points(G), 2)][:4]
+    for p in primes:
+        Y = G._mordell_weil()._images(ell, p, divisors)
+        J = JacobianModP(G, p)
+        S, A = multiples(J, ell)
+        classes = [A.divisor_class(E) for E in divisors]
+        for a in product(range(ell), repeat=len(divisors)):
+            x = J.zero()
+            for c, y in zip(a, classes):
+                x = J.add(x, J.multiple(c, y))
+            assert (vector(GF(ell), a) * Y).is_zero() == (x in S)
+
+
+@pytest.mark.parametrize("G, ell", [(Gamma_sp_plus(11), 3), (GammaG(Gamma0(37)), 5), (Gamma_ns_plus(13), 3),
+                                    (D10, 5)], ids=lambda x: str(x))
+def test_saturation(G, ell):
+    J = G._mordell_weil()
+    E = G.mordell_weil_subgroup()
+    assert G.is_mordell_weil_saturated(ell)
+    # other generators of the same subgroup
+    assert J.is_saturated(ell, [E[0] + E[-1]] + E[1:] if len(E) > 1 else [-E[0]])
+    assert J.is_saturated(ell, E + [E[0] - 2*E[-1]])
+    # the torsion subgroup does not matter
+    for _, D in G.mordell_weil_torsion():
+        assert J.is_saturated(ell, [E[0] + D] + E[1:])
+    # a subgroup of infinite index
+    assert not J.is_saturated(ell, E[1:])
+    if G is not D10:
+        # the index is multiplied by ell
+        assert not J.is_saturated(ell, [ell*E[0]] + E[1:])
+
+
+def test_saturation_and_torsion():
+    # the 2-primary part of the torsion subgroup of J_0(33)(Q) is not known; the rank is zero
+    G = GammaG(Gamma0(33))
+    T = G._torsion()
+    assert [ell for ell in prime_range(12) if T._is_determined(ell)] == [3, 5, 7, 11]
+    assert [ell for ell in prime_range(12) if G.is_mordell_weil_saturated(ell)] == [3, 5, 7, 11]
+    # the torsion subgroup of X_D10(11) is known
+    assert all(D10._torsion()._is_determined(ell) for ell in prime_range(30))
+
+
+@pytest.mark.parametrize("G", [Gamma_sp_plus(11), GammaG(Gamma0(37))], ids=lambda x: str(x))
+def test_theta_characteristics(G):
+    # On a curve of genus two, P - iota(P) is divisible by 2 in J(F_p) for every odd prime
+    # number p of good reduction, because there is a theta characteristic over F_p.
+    X = G.hyperelliptic_model()
+    points = model_points(G)
+    pairs = [(P, Q) for P, Q in combinations(points, 2)
+             if P.point()[0] * Q.point()[2] == P.point()[2] * Q.point()[0]]
+    assert 2 * len(pairs) == len(points)
+    for p in islice(G._mordell_weil()._saturation_primes(2), 4):
+        J = JacobianModP(G, p)
+        S, A = multiples(J, 2)
+        for P, Q in pairs:
+            assert A.divisor_class([(1, P), (-1, Q)]) in S
+    if G == Gamma_sp_plus(11):
+        # There is no theta characteristic over QQ, so P - iota(P) is not divisible by 2 in
+        # J(QQ), and 2 does not divide the index of the subgroup that it generates.
+        f, h = X.hyperelliptic_polynomials()
+        A = (4*f + h**2).galois_group()
+        assert all(B.is_transitive() for B in A.subgroups() if 2 * B.order() >= A.order())
+        assert [n for n, _ in G.mordell_weil_torsion()] == [5]
+        P, Q = pairs[0]
+        assert not G.is_mordell_weil_saturated(2, [[(1, P), (-1, Q)]])
+
+
+def test_paper_saturation():
+    "The subgroup of Proposition 3 of the paper."
+    _, _, P3, P4, _, P6 = paper_points()
+    D1 = [(1, P6), (-1, P4)]
+    D2 = [(1, P3), (-1, P4)]
+    J = D10._mordell_weil()
+    assert J.is_saturated(5, [D2])
+    assert J.is_saturated(5, [D1, D2])
+    # D2 is the pull-back of the difference of the two points at infinity of the quotient
+    # curve of genus two; so it is divisible by 2 in the groups J(F_p). The image cannot be
+    # computed for p = 13, because the points of degree one and two modulo 13 do not
+    # generate the 2-primary part of J(F_13).
+    images = [J._images(2, p, [D2]) for p in islice(J._saturation_primes(2), 4)]
+    assert [Y is None for Y in images] == [False, False, True, False]
+    assert all(Y.is_zero() for Y in images if Y is not None)
