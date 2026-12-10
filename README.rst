@@ -13,8 +13,8 @@ modulo N is in G. The package computes
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
 - equations for the modular curve X_G, its map to the j-line, the maps X_G → X_H
-  between modular curves, the Atkin–Lehner involutions, and the quotients of X_G by
-  groups of automorphisms;
+  between modular curves, the Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and
+  the quotients of X_G by groups of automorphisms;
 
 - Heegner points on X_G, divisors that generate a subgroup of finite index of J(ℚ),
   where J is the Jacobian of X_G, the torsion subgroup of J(ℚ), and proofs that a prime
@@ -369,6 +369,56 @@ involutions has genus two::
 The genus of the quotient must be at least two.
 
 
+Degeneracy maps
+---------------
+
+Let N and M be the levels of G and H, and let d be a positive integer such that dM
+divides N. If the lower left entries of the elements of G are divisible by d, and the
+matrices (a, db; c/d, e) modulo M, for (a, b; c, e) in G, are contained in ±H, then
+τ ↦ dτ is a map X_G → X_H over ℚ. For X₀(N) → X₀(M) it maps the point of an elliptic
+curve E with a cyclic subgroup C of order N to the point of E/C[d] with the subgroup
+C[dM]/C[d], where C[k] is the subgroup of order k of C. So it changes the j-invariant by
+a cyclic isogeny of degree d. The pullback of a differential f(τ) dτ is d f(dτ) dτ, so
+these maps give the old forms::
+
+    sage: G = GammaG(Gamma0(46))
+    sage: alpha = G.degeneracy_map(Gamma0(23), 2); alpha.degree()
+    3
+
+The Heegner points of discriminant -7 belong to elliptic curves with j = -3375. Two of
+the three isogenies of degree two do not change the endomorphism ring, and one of them
+gives the order of discriminant -28, with j = 255³::
+
+    sage: j, j23 = G.j_map(), GammaG(Gamma0(23)).j_map()
+    sage: for P in G.heegner_points(-7):
+    ....:     x = list(P.coordinates())
+    ....:     print(j(x), j23(alpha(x)))
+    -3375 -3375
+    -3375 -3375
+    -3375 16581375
+
+Since 2 is prime to 23, this map is the composition of the Atkin–Lehner involution w₂ and
+of the natural map X₀(46) → X₀(23), which is τ ↦ τ. So the pullbacks of differentials
+satisfy::
+
+    sage: pi, w = G.map_to(Gamma0(23)), G.atkin_lehner_involution(2)
+    sage: G.degeneracy_map(Gamma0(23), 1) == pi
+    True
+    sage: alpha.cusp_forms() == pi.cusp_forms() * w.cusp_forms()
+    True
+
+If the matrices (a, db; c/d, e) are only contained in a conjugate c⁻¹ (±H) c, then the
+result is the composition of τ ↦ dτ and of the map of ``map_to`` that belongs to c. For
+the fibre product of X₀(2) and X_ns⁺(13) the matrix c is the diagonal matrix (1, 2)::
+
+    sage: G = GammaG(Gamma0(2)).intersection(Gamma_ns_plus(13))
+    sage: G.degeneracy_map(Gamma_ns_plus(13), 2).matrix()
+    [1 0]
+    [0 2]
+
+The genus of X_H must be at least two.
+
+
 What you should know
 --------------------
 
@@ -402,6 +452,29 @@ What you should know
     sage: [GammaG(8, gens, lmfdb=x).hyperelliptic_model() for x in (True, False)]
     [Hyperelliptic Curve over Rational Field defined by y^2 = x^8 - 1,
      Hyperelliptic Curve over Rational Field defined by y^2 + x^4*y = -4]
+
+- For Γ₁(N), the group G consists of the matrices (1, b; 0, d). With the convention of the
+  previous paragraph, a rational point of X_G that is not a cusp belongs to an elliptic
+  curve E over ℚ with an embedding of μ_N into E. So X_G is the curve that is often called
+  X_μ(N), and the curve X₁(N) of elliptic curves with a rational point of order N is the
+  curve of ``G.transpose()``. The map (E, P) ↦ (E/⟨P⟩, E[N]/⟨P⟩), where E[N]/⟨P⟩ ≅ μ_N by
+  the Weil pairing, is an isomorphism from X₁(N) to X_μ(N) over ℚ, and it changes the
+  j-invariant by an isogeny of degree N. For N = 13 the two models are equal, but no
+  isomorphism between the two curves preserves j. At a point modulo 79 the two
+  j-invariants belong to elliptic curves that are related by an isogeny of degree 13::
+
+    sage: G = GammaG(Gamma1(13)); H = G.transpose()
+    sage: [g.list() for g in G.gl2_gens()], [h.list() for h in H.gl2_gens()]
+    ([[1, 1, 0, 1], [1, 0, 0, 2]], [[1, 0, 1, 1], [1, 0, 0, 2]])
+    sage: G.hyperelliptic_model() == H.hyperelliptic_model(), len(G.conjugators(H))
+    (True, 0)
+    sage: jG, jH = G.j_map(), H.j_map()
+    sage: X = G.hyperelliptic_model().change_ring(GF(79))
+    sage: P = [P for P in X.rational_points() if jG(list(P)) != Infinity][0]
+    sage: P, jG(list(P)), jH(list(P))
+    ((3 : 5 : 1), 11, 39)
+    sage: [phi.codomain().j_invariant() for phi in EllipticCurve(GF(79), j=11).isogenies_prime_degree(13)]
+    [39]
 
 - For newforms and for equations, the determinants of the elements of G must be all
   units modulo N. The canonical model is not defined for hyperelliptic curves, and its
@@ -453,7 +526,9 @@ polynomials, and those of the points of low degree in the LMFDB with the values 
 The maps between modular curves must not change these j-invariants, and they must map
 Heegner points to Heegner points. The Atkin–Lehner involutions are compared with those on
 modular symbols in Sage and with modular polynomials, and the numbers of points of the
-quotients with the traces of Hecke operators on the invariant cusp forms.
+quotients with the traces of Hecke operators on the invariant cusp forms. The degeneracy
+maps are compared with the Fourier expansions d f(dτ), with compositions of Atkin–Lehner
+involutions and natural maps, and with the dimensions of the old forms in Sage.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature. The images of divisors in the groups J(𝔽_p)/ℓJ(𝔽_p) are compared
 with the multiples of ℓ in these groups.
@@ -484,7 +559,7 @@ Files
     the map from a modular curve to the j-line
 
 ``maps.py``
-    maps between modular curves, Atkin–Lehner involutions and quotients
+    maps between modular curves, Atkin–Lehner involutions, degeneracy maps and quotients
 
 ``heegner.py``
     Heegner points

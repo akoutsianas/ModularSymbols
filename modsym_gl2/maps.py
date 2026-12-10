@@ -20,9 +20,11 @@ of `\pm G` give automorphisms of `X_G`. The degree of `\pi_c` is the index of `\
 `\pm\Gamma_H`.
 
 This file computes these maps on the models of :mod:`modsym_gl2.curve`, the canonical model or
-the hyperelliptic model. The genus of `X_H` must be at least two. It also computes the
-Atkin-Lehner involutions, which change the `j`-invariants, see :class:`AtkinLehnerInvolution`,
-and the quotients of `X_G` by groups of automorphisms, see :class:`QuotientMap`.
+the hyperelliptic model. The genus of `X_H` must be at least two. It also computes maps that
+change the `j`-invariants: the Atkin-Lehner involutions, see :class:`AtkinLehnerInvolution`,
+and the degeneracy maps `\tau \mapsto d \tau`, such as `X_0(N) \to X_0(M)` for `dM` dividing
+`N`, see :class:`DegeneracyMap`. And it computes the quotients of `X_G` by groups of
+automorphisms, see :class:`QuotientMap`.
 
 EXAMPLES:
 
@@ -127,10 +129,13 @@ map. There we compute the image with a nearby point, as for the `j`-map, see
 
 The other maps are computed in the same way. The Atkin-Lehner involution `w_Q(\tau) = W
 \tau` with `W = \gamma \begin{pmatrix} Q & 0 \\ 0 & 1 \end{pmatrix}` maps `f(\tau) d\tau`
-to `Q (f|\gamma)(Q \tau) d\tau`, see :func:`atkin_lehner_matrix`. The differentials on the
-quotient of `X_G` by a group of automorphisms are the invariant cusp forms on `\Gamma_G`. They
-give the model of the quotient, see :func:`~modsym_gl2.curve._model`, and the rows of the
-matrix `A` contain the cusp forms that belong to its coordinates. For both maps `m = 1`.
+to `Q (f|\gamma)(Q \tau) d\tau`, see :func:`atkin_lehner_matrix`. The degeneracy map
+`\tau \mapsto d \tau`, followed by `\pi_c`, maps it to `d (f * c)(d \tau) d\tau`, see
+:func:`degeneracy_matrix`. The differentials on the quotient of `X_G` by a group of
+automorphisms are the invariant cusp forms on `\Gamma_G`. They give the model of the
+quotient, see :func:`~modsym_gl2.curve._model`, and the rows of the matrix `A` contain the
+cusp forms that belong to its coordinates. For the Atkin-Lehner involutions and the
+quotients `m = 1`, and for the degeneracy maps `m = h/h'` as for `\pi_c`.
 """
 
 # ****************************************************************************
@@ -1059,6 +1064,159 @@ class AtkinLehnerInvolution(ModularCurveMap):
         return 1
 
 
+class DegeneracyMap(ModularCurveMap):
+    r"""
+    The degeneracy map `\tau \mapsto d \tau` from a modular curve `X_G` to a modular curve
+    `X_H`.
+
+    Let `N` and `M` be the levels of `G` and `H`, and let `d` be a positive integer such that
+    `dM` divides `N`. Suppose that the lower left entries of the elements of `G` are divisible
+    by `d`. Let
+
+    .. MATH::
+
+        \delta = \begin{pmatrix} d & 0 \\ 0 & 1 \end{pmatrix}, \qquad \delta
+        \begin{pmatrix} a & b \\ c & e \end{pmatrix} \delta^{-1} = \begin{pmatrix} a & db \\
+        c/d & e \end{pmatrix}.
+
+    This gives a homomorphism from `G` to `\GL_2(\ZZ/M\ZZ)`, whose image is a group `G'`.
+    Then `\alpha_d(\tau) = d \tau` is a map `X_G \to X_{G'}` that is defined over `\QQ`: on
+    modular functions it is `\phi \mapsto \phi(d \tau)`, and `\phi(d \tau) * g = (\phi *
+    \delta g \delta^{-1})(d\tau)` for `g` in `G`. This class is the map `\pi_c \circ \alpha_d
+    \colon X_G \to X_H`, where `c G' c^{-1}` is contained in `\pm H`, and `\pi_c` is the map of
+    :class:`ModularCurveMap`. Its degree is the quotient of the indices of `\pm\Gamma_G` and
+    `\pm\Gamma_H` in `\mathrm{PSL}_2(\ZZ)`.
+
+    For `X_0(N) \to X_0(M)` and `c = 1`, the map `\alpha_d` maps the point of an elliptic
+    curve `E` with a cyclic subgroup `C` of order `N` to the point of `E/C[d]` with the
+    subgroup `C[dM]/C[d]`. So `j(P)` and `j(\alpha_d(P))` are the `j`-invariants of elliptic
+    curves that are related by a cyclic isogeny of degree `d`.
+
+    This class should not be used directly, use
+    :meth:`~modsym_gl2.group.GammaG_class.degeneracy_map`.
+
+    INPUT:
+
+    - ``domain``, ``codomain`` -- groups `G` and `H`, see :func:`~modsym_gl2.group.GammaG`;
+      their determinants must be all units, and their genera must be at least two
+
+    - ``d`` -- positive integer, see above
+
+    - ``c`` -- 4-tuple of integers modulo the level of `H`; it is not checked that `c G'
+      c^{-1}` is contained in `\pm H`
+
+    - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if it is
+      not hyperelliptic
+
+    ALGORITHM:
+
+    The pullback of the differential `f(\tau) d\tau` by `\alpha_d` is `d f(d \tau) d\tau`.
+    Let `c = \gamma \begin{pmatrix} 1 & 0 \\ 0 & u \end{pmatrix}` with `\gamma` in
+    `\SL_2(\ZZ)`. Then `f` is mapped to `d \sigma_u\bigl((f|\gamma)(d\tau)\bigr)`, where
+    `\sigma_u` replaces `\zeta_M` by `\zeta_M^u`, see :func:`degeneracy_matrix`. The rest is
+    as in :class:`ModularCurveMap`, with `m = h/h'`.
+
+    EXAMPLES:
+
+    The degeneracy map `\alpha_2` from `X_0(46)` to `X_0(23)`. Both curves are
+    hyperelliptic::
+
+        sage: from modsym_gl2.all import *
+        sage: G = GammaG(Gamma0(46))
+        sage: alpha = G.degeneracy_map(Gamma0(23), 2); alpha
+        Degeneracy map tau -> 2*tau from the modular curve of Congruence Subgroup Gamma0(46) to the modular curve of Congruence Subgroup Gamma0(23)
+        sage: alpha.degree()
+        3
+        sage: alpha.defining_polynomials()
+        [-x^3 + x^2*z - 2*x*z^2,
+         x^9 - 2*x^8*z + 4*x^7*z^2 - 6*x^6*z^3 + 8*x^5*z^4 - 7*x^4*z^5 + 7*x^3*z^6 - 5*x^2*z^7 + 3*x*z^8 - z^9 + x^3*y - 2*x^2*y*z + x*y*z^2 - y*z^3,
+         -x*z^2 + z^3]
+
+    Since `2` is prime to `23`, the map `\alpha_2` is the composition of the Atkin-Lehner
+    involution `w_2` of `X_0(46)` and of the natural map `\pi = \alpha_1`::
+
+        sage: pi, w = G.map_to(Gamma0(23)), G.atkin_lehner_involution(2)
+        sage: G.degeneracy_map(Gamma0(23), 1) == pi
+        True
+        sage: X = G.hyperelliptic_model().change_ring(GF(7))
+        sage: all(alpha(P) == pi(w(P)) for P in X.rational_points())
+        True
+
+    The `j`-invariants of a point and of its image are related by an isogeny of degree two.
+    The Heegner points of discriminant `-7` belong to elliptic curves with complex
+    multiplication by the maximal order of `\QQ(\sqrt{-7})`, and `j = -3375`. Since `2`
+    splits in this field, two of the three isogenies of degree two do not change the
+    endomorphism ring, and one of them gives the order of discriminant `-28`, with `j =
+    255^3`::
+
+        sage: from sage.schemes.elliptic_curves.mod_poly import classical_modular_polynomial
+        sage: Phi = PolynomialRing(ZZ, 'X, Y')(classical_modular_polynomial(2))
+        sage: j, j23 = G.j_map(), GammaG(Gamma0(23)).j_map()
+        sage: for P in G.heegner_points(-7):
+        ....:     x = list(P.coordinates())
+        ....:     print(j(x), j23(alpha(x)), Phi(j(x), j23(alpha(x))))
+        -3375 -3375 0
+        -3375 -3375 0
+        -3375 16581375 0
+        sage: 255^3
+        16581375
+
+    TESTS::
+
+        sage: TestSuite(alpha).run()
+    """
+    _preserves_j = False
+
+    def __init__(self, domain, codomain, d, c, names='x'):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(44)).degeneracy_map(Gamma0(11), 4)
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+        """
+        R = self._set_domain(domain, names)
+        self._codomain_group = codomain
+        self._matrix = c
+        self._factor = d
+        scale = CuspForms(domain, 2).period() / CuspForms(codomain, 2).period()
+        A = degeneracy_matrix(domain, codomain, d, c)
+        self._set_codomain(R, codomain._model()[0], A, scale)
+
+    def _repr_(self):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(46)).degeneracy_map(Gamma0(23), 1)  # indirect doctest
+            Degeneracy map tau -> tau from the modular curve of Congruence Subgroup Gamma0(46) to the modular curve of Congruence Subgroup Gamma0(23)
+        """
+        tau = "tau" if self._factor == 1 else f"{self._factor}*tau"
+        return (f"Degeneracy map tau -> {tau} from the modular curve of {self._group} to the "
+                f"modular curve of {self._codomain_group}")
+
+    def factor(self):
+        r"""
+        Return the integer `d` such that this map is `\pi_c \circ \alpha_d`, where
+        `\alpha_d(\tau) = d \tau`.
+
+        The matrix `c` is returned by :meth:`matrix`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: alpha = GammaG(Gamma0(46)).degeneracy_map(Gamma0(23), 2)
+            sage: alpha.factor()
+            2
+            sage: alpha.matrix()
+            [1 0]
+            [0 1]
+        """
+        return self._factor
+
+
 class QuotientMap(ModularCurveMap):
     r"""
     The map from a modular curve `X_G` to its quotient by a group of automorphisms.
@@ -1225,15 +1383,81 @@ def pullback_matrix(G, H, c):
         [ 1  1  0]
         [ 1  0 -1]
     """
-    M = int(H.level())
-    # c = gamma * diag(1, d) with gamma in SL_2
+    gamma, d = _decomposition(c, int(H.level()))
+    return _transformation_matrix(G, H, gamma, d)
+
+
+def degeneracy_matrix(G, H, d, c):
+    r"""
+    Return the matrix of the pullback of differentials from `X_H` to `X_G` by the map
+    `\pi_c \circ \alpha_d`, where `\alpha_d(\tau) = d \tau`.
+
+    INPUT:
+
+    - ``G``, ``H`` -- groups, see :func:`~modsym_gl2.group.GammaG`; their determinants must be
+      all units, and their genera must be at least two
+
+    - ``d`` -- positive integer such that `dM` divides the level of `G`, where `M` is the
+      level of `H`
+
+    - ``c`` -- 4-tuple of integers modulo `M`, a matrix such that `c \delta G \delta^{-1}
+      c^{-1}` is contained in `\pm H`, where `\delta = \begin{pmatrix} d & 0 \\ 0 & 1
+      \end{pmatrix}`, see :class:`DegeneracyMap`
+
+    OUTPUT: the rational matrix `A` that is returned by :meth:`ModularCurveMap.cusp_forms`
+
+    EXAMPLES:
+
+    The pullback of a cusp form `f` on `\Gamma_0(23)` to `X_0(46)` by `\tau \mapsto 2 \tau`
+    is `2 f(2 \tau)`::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.maps import degeneracy_matrix
+        sage: G, H = GammaG(Gamma0(46)), GammaG(Gamma0(23))
+        sage: A = degeneracy_matrix(G, H, 2, (1, 0, 0, 1)); A
+        [ 2 -2  0  0  0]
+        [ 0 -4  2 -2  0]
+        sage: f = G._model()[1] * vector(CuspForms(G, 2).q_expansion_basis(10))
+        sage: g = H._model()[1] * vector(CuspForms(H, 2).q_expansion_basis(5))
+        sage: q = f[0].parent().gen()
+        sage: A * f == vector(2 * h(q^2) + O(q^10) for h in g)
+        True
+    """
+    gamma, u = _decomposition(c, int(H.level()))
+    return _transformation_matrix(G, H, gamma, u, d)
+
+
+def _decomposition(c, M):
+    r"""
+    Return `\gamma` and `d` such that `c = \gamma \begin{pmatrix} 1 & 0 \\ 0 & d
+    \end{pmatrix}` modulo `M`.
+
+    INPUT:
+
+    - ``c`` -- 4-tuple of integers modulo `M`, an invertible matrix
+
+    - ``M`` -- integer greater than one
+
+    OUTPUT: an element `\gamma` of `\SL_2(\ZZ)` as a 4-tuple, or ``None`` if `\gamma` can be
+    `\pm 1`, and the determinant `d` of `c`
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.maps import _decomposition
+        sage: _decomposition((10, 0, 0, 10), 11)
+        (None, 1)
+        sage: _decomposition((1, 0, 0, 2), 11)
+        (None, 2)
+        sage: _decomposition((2, 0, 0, 6), 11)
+        ((101, 55, 11, 6), 1)
+        sage: _decomposition((0, 1, 1, 0), 11)
+        ((0, -1, 1, 0), 10)
+    """
     d = gl2_det(c, M)
     gamma = gl2_mul(c, (1, 0, 0, pow(d, -1, M)), M)
     if gamma in ((1, 0, 0, 1), (M - 1, 0, 0, M - 1)):
-        gamma = None
-    else:
-        gamma = tuple(ZZ(x) for x in lift_matrix_to_sl2z(list(gamma), M))
-    return _transformation_matrix(G, H, gamma, d)
+        return None, d
+    return tuple(ZZ(x) for x in lift_matrix_to_sl2z(list(gamma), M)), d
 
 
 def atkin_lehner_matrix(G, Q):

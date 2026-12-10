@@ -11,17 +11,25 @@ j-invariants of elliptic curves that are related by a cyclic isogeny of degree Q
 compared with the Atkin-Lehner operators on modular symbols. The quotients of modular curves
 by groups of automorphisms are checked by counting points modulo prime numbers: the traces of
 Frobenius are the traces of the Hecke operators on the invariant cusp forms.
+
+The degeneracy maps tau -> d tau change the j-invariants by cyclic isogenies of degree d. If d
+is prime to the level of the target, then they are compositions of Atkin-Lehner involutions and
+of natural maps. They are composed with each other, compared with the Fourier expansions
+d f(d tau), and the old forms that they give are counted with the dimensions of new forms in
+Sage.
 """
 
 import pytest
-from sage.all import GF, ZZ, Gamma0, Gamma1, Infinity, ModularSymbols, PolynomialRing, prime_range
+from sage.all import (GF, ZZ, O, Gamma0, Gamma1, Infinity, ModularSymbols, PolynomialRing, divisors,
+                      number_of_divisors, prime_range, vector)
+from sage.modular.dims import dimension_new_cusp_forms
 from sage.schemes.elliptic_curves.mod_poly import classical_modular_polynomial
 from test_j_map import points_modulo_p
 from test_mordell_weil import D10, paper_points
 
-from modsym_gl2.all import GammaG, Gamma_ns, Gamma_ns_plus, Gamma_sp_plus
+from modsym_gl2.all import CuspForms, GammaG, Gamma_ns, Gamma_ns_plus, Gamma_sp_plus
 from modsym_gl2.gl2zn import gl2_inv, gl2_mul
-from modsym_gl2.maps import atkin_lehner_matrix
+from modsym_gl2.maps import atkin_lehner_matrix, degeneracy_matrix
 
 
 # A conjugate c^(-1) H c of the normaliser H of the non-split Cartan subgroup modulo 13. The
@@ -296,3 +304,125 @@ def test_atkin_lehner_errors():
         G.quotient_map([37])
     with pytest.raises(ValueError, match="automorphisms"):
         G.quotient_map([GammaG(Gamma0(74)).atkin_lehner_involution(37)])
+
+
+###############################################################################
+# degeneracy maps
+###############################################################################
+
+# the groups G and H, the integer d, primes p, and discriminants of Heegner points on X_G
+DEGENERACY = {
+    "X0(46) -> X0(23), d = 2": (GammaG(Gamma0(46)), GammaG(Gamma0(23)), 2, [3, 5, 7], [-7, -15]),
+    "X0(44) -> X0(22), d = 2": (GammaG(Gamma0(44)), GammaG(Gamma0(22)), 2, [3, 5, 17, 19], [-7, -28]),
+    "X0(68) -> X0(34), d = 2": (GammaG(Gamma0(68)), GammaG(Gamma0(34)), 2, [3, 5], [-4]),
+    "X0(69) -> X0(23), d = 3": (GammaG(Gamma0(69)), GammaG(Gamma0(23)), 3, [5, 7, 11], [-15, -20]),
+    "X0(92) -> X0(46), d = 2": (GammaG(Gamma0(92)), GammaG(Gamma0(46)), 2, [3], [-7, -28]),
+    "B(2) x sp+(11) -> sp+(11), d = 2": (GammaG(Gamma0(2)).intersection(Gamma_sp_plus(11)),
+                                         Gamma_sp_plus(11), 2, [3, 5], [-7]),
+    "B(2) x ns+(13) -> ns+(13), d = 2": (GammaG(Gamma0(2)).intersection(Gamma_ns_plus(13)),
+                                         Gamma_ns_plus(13), 2, [3], [-7]),
+}
+
+
+@pytest.mark.parametrize("name", list(DEGENERACY))
+def test_degeneracy_j_invariants(name):
+    "j(P) and j(alpha_d(P)) belong to elliptic curves that are related by an isogeny of degree d."
+    G, H, d, primes, discriminants = DEGENERACY[name]
+    alpha = G.degeneracy_map(H, d)
+    assert alpha.factor() == d
+    assert alpha.degree() == G.projective_index() // H.projective_index()
+    jG, jH = G.j_map(), H.j_map()
+    Phi = PolynomialRing(ZZ, "X,Y")(classical_modular_polynomial(d))
+    pairs = []
+    for p in primes:
+        for P in points_modulo_p(alpha.domain(), p):
+            a, b = jG(P), jH(alpha._image(P))
+            if Infinity in (a, b):
+                # cusps map to cusps
+                assert a == b
+            else:
+                pairs.append((a, b))
+    for D in discriminants:
+        for P in G.heegner_points(D):
+            # compare in the field of the point
+            x = list(P.coordinates())
+            pairs.append((jG(x), jH(alpha._image(x))))
+    assert all(Phi(a, b) == 0 for a, b in pairs)
+    # The map changes some j-invariants. (For small primes p, the j-invariants modulo p are
+    # often equal, and some Heegner points only have isogenies that do not change them.)
+    assert any(a != b for a, b in pairs)
+
+
+@pytest.mark.parametrize("name", ["X0(46) -> X0(23), d = 2", "X0(69) -> X0(23), d = 3",
+                                  "B(2) x sp+(11) -> sp+(11), d = 2"])
+def test_degeneracy_atkin_lehner(name):
+    "If d is prime to the level of H, then alpha_d is the composition of w_d and alpha_1."
+    G, H, d, primes, _ = DEGENERACY[name]
+    alpha = G.degeneracy_map(H, d)
+    pi, w = G.map_to(H), G.atkin_lehner_involution(d)
+    assert G.degeneracy_map(H, 1) == pi
+    # the pullback of differentials by pi o w is w^* pi^*
+    assert alpha.cusp_forms() == pi.cusp_forms() * w.cusp_forms()
+    for p in primes:
+        for P in points_modulo_p(alpha.domain(), p):
+            assert alpha._image(P) == pi._image(w._image(P))
+
+
+def test_degeneracy_composition():
+    "The maps X_0(92) -> X_0(46) -> X_0(23); 2 divides both levels."
+    alpha = {(N, M, d): GammaG(Gamma0(N)).degeneracy_map(Gamma0(M), d)
+             for N, M, ds in ((92, 46, [1, 2]), (46, 23, [1, 2]), (92, 23, [1, 2, 4])) for d in ds}
+    A = {key: phi.cusp_forms() for key, phi in alpha.items()}
+    assert A[92, 23, 1] == A[46, 23, 1] * A[92, 46, 1]
+    assert A[92, 23, 2] == A[46, 23, 2] * A[92, 46, 1] == A[46, 23, 1] * A[92, 46, 2]
+    assert A[92, 23, 4] == A[46, 23, 2] * A[92, 46, 2]
+    for P in points_modulo_p(alpha[92, 23, 4].domain(), 3):
+        assert alpha[92, 23, 4]._image(P) == alpha[46, 23, 2]._image(alpha[92, 46, 2]._image(P))
+
+
+@pytest.mark.parametrize("N, M, d", [(46, 23, 2), (44, 22, 2), (69, 23, 3), (92, 23, 4), (68, 34, 2)])
+def test_degeneracy_q_expansions(N, M, d):
+    "The pullback of f(tau) d tau is d f(d tau) d tau."
+    G, H = GammaG(Gamma0(N)), GammaG(Gamma0(M))
+    A = G.degeneracy_map(H, d).cusp_forms()
+    prec = 40
+    f = G._model()[1] * vector(CuspForms(G, 2).q_expansion_basis(prec))
+    g = H._model()[1] * vector(CuspForms(H, 2).q_expansion_basis(prec // d + 1))
+    q = f[0].parent().gen()
+    assert A * f == vector(d * h(q**d) + O(q**prec) for h in g)
+
+
+@pytest.mark.parametrize("N, M", [(44, 22), (92, 46), (69, 23)])
+def test_degeneracy_old_forms(N, M):
+    "The pullbacks by all maps X_0(N) -> X_0(M) span the old forms that come from level M."
+    G = GammaG(Gamma0(N))
+    V = sum(G.degeneracy_map(Gamma0(M), d).cusp_forms().row_space() for d in divisors(N // M))
+    assert V.dimension() == sum(dimension_new_cusp_forms(Gamma0(L), 2) * number_of_divisors(N // L)
+                                for L in divisors(M))
+
+
+def test_degeneracy_gamma1():
+    """
+    The map X_1(26) -> X_1(13). Since Gamma_1(2) = Gamma_0(2), there is the involution w_2 of
+    X_1(26). If W = gamma diag(2, 1) is its matrix, then gamma is congruent to g diag(1/2, 1)
+    modulo 13, with g in G. So pi o w_2 is alpha_2, followed by the diamond operator that
+    belongs to the matrix diag(1/2, -1) modulo 13.
+    """
+    G, H = GammaG(Gamma1(26)), GammaG(Gamma1(13))
+    pi, w = G.map_to(H), G.atkin_lehner_involution(2)
+    B = pi.cusp_forms() * w.cusp_forms()
+    # the automorphisms of X_1(13) that come from the normaliser: the diamond operators
+    C = [tuple(int(x) for x in c.list()) for c in H.conjugators(H)]
+    assert len(C) == 6
+    assert [c for c in C if degeneracy_matrix(G, H, 2, c) == B] == [(7, 0, 0, 12)]
+    alpha = G.degeneracy_map(H, 2, (7, 0, 0, 12))
+    for p in (3, 5):
+        for P in points_modulo_p(alpha.domain(), p):
+            assert alpha._image(P) == pi._image(w._image(P))
+    # the pullback of f(tau) d tau by alpha_2 is 2 f(2 tau) d tau
+    A = G.degeneracy_map(H, 2).cusp_forms()
+    prec = 40
+    f = G._model()[1] * vector(CuspForms(G, 2).q_expansion_basis(prec))
+    g = H._model()[1] * vector(CuspForms(H, 2).q_expansion_basis(prec // 2 + 1))
+    q = f[0].parent().gen()
+    assert A * f == vector(2 * h(q**2) + O(q**prec) for h in g)

@@ -1667,6 +1667,141 @@ class GammaG_class(CongruenceSubgroupBase):
         from .maps import ModularCurveMap
         return ModularCurveMap(self, H, c, names)
 
+    def degeneracy_map(self, H, d, c=None, names='x'):
+        r"""
+        Return the degeneracy map `\tau \mapsto d \tau` from the modular curve `X_G` to the
+        modular curve `X_H`.
+
+        Let `N` and `M` be the levels of `G` and `H`, and let `\delta = \begin{pmatrix} d & 0
+        \\ 0 & 1 \end{pmatrix}`. The map exists if `dM` divides `N`, the lower left entries
+        of the elements of `G` are divisible by `d`, and the group `G' = \delta G
+        \delta^{-1}` modulo `M` is contained in a conjugate `c^{-1} (\pm H) c`. Then
+        `\alpha_d(\tau) = d\tau` is a map `X_G \to X_{G'}` over `\QQ`, and the result is the
+        composition of `\alpha_d` and of the map `X_{G'} \to X_H` that belongs to `c`, see
+        :meth:`map_to`. For example, this is the case for `X_0(N) \to X_0(M)` and `c = 1`.
+        The map changes the `j`-invariant: for `X_0(N)` it maps a point that belongs to an
+        elliptic curve `E` and a cyclic subgroup `C` of order `N` to the point of `E/C[d]`,
+        where `C[d]` is the subgroup of order `d` of `C`. See
+        :class:`~modsym_gl2.maps.DegeneracyMap`.
+
+        INPUT:
+
+        - ``H`` -- a group, or anything accepted by :func:`GammaG`; its determinants must be
+          all units, and the genus of its modular curve must be at least two
+
+        - ``d`` -- positive integer, see above
+
+        - ``c`` -- a matrix modulo the level of `H` (default: the identity if `G'` is
+          contained in `\pm H`, otherwise the first matrix that is returned by
+          :meth:`conjugators` for `G'` and `H`)
+
+        - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if
+          the curve is not hyperelliptic
+
+        OUTPUT: a map from the model of `X_G` to the model of `X_H`, see :meth:`map_to`
+
+        EXAMPLES:
+
+        The two degeneracy maps from `X_0(44)` to `X_0(22)`. The curve `X_0(44)` has genus
+        four, and it is not hyperelliptic. Let `f` be the newform of level `11`. The cusp
+        forms of weight two on `\Gamma_0(22)` are spanned by `f(\tau)` and `f(2\tau)`, so their
+        pullbacks by `\alpha_1` and `\alpha_2` span the spaces `\langle f(\tau), f(2\tau)
+        \rangle` and `\langle f(2\tau), f(4\tau) \rangle`. Together these are the old forms
+        that come from `f`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(44))
+            sage: alpha1, alpha2 = [G.degeneracy_map(Gamma0(22), d) for d in (1, 2)]
+            sage: alpha2
+            Degeneracy map tau -> 2*tau from the modular curve of Congruence Subgroup Gamma0(44) to the modular curve of Congruence Subgroup Gamma0(22)
+            sage: V1, V2 = [alpha.cusp_forms().row_space() for alpha in (alpha1, alpha2)]
+            sage: V1.intersection(V2).dimension(), (V1 + V2).dimension()
+            (1, 3)
+            sage: alpha2.degree()
+            2
+
+        A map from the fibre product of `X_0(2)` and `X_{\mathrm{ns}}^+(13)`. The matrix
+        `\delta` does not normalise the group `H` of `X_{\mathrm{ns}}^+(13)`. The map is
+        `\pi_c \circ \alpha_2` with `c = \begin{pmatrix} 1 & 0 \\ 0 & 2 \end{pmatrix}`, so
+        that `c \delta` is a scalar matrix modulo `13`::
+
+            sage: G = GammaG(Gamma0(2)).intersection(Gamma_ns_plus(13))
+            sage: alpha = G.degeneracy_map(Gamma_ns_plus(13), 2)
+            sage: alpha.matrix()
+            [1 0]
+            [0 2]
+            sage: G.degeneracy_map(Gamma_ns_plus(13), 2, [1, 0, 0, 1])
+            Traceback (most recent call last):
+            ...
+            ValueError: c*G'*c^(-1) is not contained in H for c = [1, 0, 0, 1], where G' is the image of G by tau -> 2*tau
+
+        TESTS::
+
+            sage: G = GammaG(Gamma0(46))
+            sage: G.degeneracy_map(Gamma0(23), 4)
+            Traceback (most recent call last):
+            ...
+            ValueError: d*M must divide N = 46, where d = 4, and M = 23 is the level of H
+            sage: G.degeneracy_map(Gamma0(23), 0)
+            Traceback (most recent call last):
+            ...
+            ValueError: d = 0 must be a positive integer
+            sage: GammaG(Gamma0(23)).intersection(Gamma_ns(2)).degeneracy_map(Gamma0(23), 2)
+            Traceback (most recent call last):
+            ...
+            ValueError: the lower left entries of the elements of G must be divisible by 2
+            sage: GammaG(Gamma0(26)).degeneracy_map(Gamma_ns_plus(13), 2)
+            Traceback (most recent call last):
+            ...
+            ValueError: the image of G by tau -> 2*tau is not contained in a conjugate of H
+            sage: G.degeneracy_map(Gamma0(23), 2, [0, 1, 1, 0])
+            Traceback (most recent call last):
+            ...
+            ValueError: c*G'*c^(-1) is not contained in H for c = [0, 1, 1, 0], where G' is the image of G by tau -> 2*tau
+            sage: G.degeneracy_map(Gamma0(23), 2) is G.degeneracy_map(Gamma0(23), 2)
+            True
+        """
+        H = GammaG(H)
+        N, M, d = int(self.level()), int(H.level()), int(ZZ(d))
+        if d < 1:
+            raise ValueError(f"d = {d} must be a positive integer")
+        if N % (d * M):
+            raise ValueError(f"d*M must divide N = {N}, where d = {d}, and M = {M} is the level of H")
+        # the generators of G' = delta*G*delta^(-1) modulo M
+        gens = []
+        for a, b, x, e in self._gens:
+            if x % d:
+                raise ValueError(f"the lower left entries of the elements of G must be divisible by {d}")
+            gens.append((a % M, d * b % M, x // d % M, e % M))
+        if c is None:
+            c = gl2_one(M)
+            if not H._contains_conjugates(c, gens):
+                c = GammaG_class(M, gens).conjugators(H)
+                if not c:
+                    raise ValueError(f"the image of G by tau -> {d}*tau is not contained in a "
+                                     "conjugate of H")
+                c = c[0]
+        c = gl2_tuple(c, M)
+        if not H._contains_conjugates(c, gens):
+            raise ValueError(f"c*G'*c^(-1) is not contained in H for c = {list(c)}, where G' is "
+                             f"the image of G by tau -> {d}*tau")
+        return self._degeneracy_map(H, d, c, names)
+
+    @cached_method
+    def _degeneracy_map(self, H, d, c, names):
+        r"""
+        Return the map that is returned by :meth:`degeneracy_map`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(46))
+            sage: G._degeneracy_map(GammaG(Gamma0(23)), 2, (1, 0, 0, 1), 'x') is G.degeneracy_map(Gamma0(23), 2)
+            True
+        """
+        from .maps import DegeneracyMap
+        return DegeneracyMap(self, H, d, c, names)
+
     def atkin_lehner_involution(self, Q, names='x'):
         r"""
         Return the Atkin-Lehner involution `w_Q` of the modular curve `X_G`.
