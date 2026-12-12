@@ -12,6 +12,11 @@ orders of vanishing modulo p with the hyperelliptic formulas and with the inters
 multiplicities of hyperplanes, and the tiny integrals with the integrals of the Fourier
 expansions. The tiny integrals must be additive in every residue disc, and they must be
 compatible with the hyperelliptic involution.
+
+The power series of the integrals in a residue disc must give the tiny integrals. The bounds of
+Strassmann must be at least the numbers of known rational points and at most the bounds of
+Chabauty and Coleman, and the zeros of the integrals in a residue disc must contain the known
+rational points.
 """
 
 import pytest
@@ -325,3 +330,41 @@ def test_siksek_matrix():
     M = V.expansion_matrix(Q, 2)
     assert M.ncols() == 2 and M.nrows() == V.dimension()
     assert M.matrix_from_columns([0]).augment(V.expansion_matrix([c**3 for c in Q], 1)).rank() == 2
+
+
+@pytest.mark.parametrize("G, p", [(D10, 5), (Gamma_ns_plus(17), 3), (GammaG(Gamma0(97)), 3), (Gamma_sp_plus(11), 7),
+                                  (GammaG(Gamma0(37)), 5)], ids=str)
+def test_integrals_in_disc(G, p):
+    "The power series of the integrals in a residue disc give the tiny integrals."
+    D = G.holomorphic_differentials()
+    N = 10
+    for P in D.vanishing_orders(p):
+        Q = [_lift(D, P, p, N + 20, s) for s in (0, 1, p + 2)]
+        f = D.integrals_in_disc(Q[0], prec=N)
+        K = f[0].base_ring()
+        for s, R in zip((1, p + 2), Q[1:]):
+            integrals = D.tiny_integrals(Q[0], R, prec=N)
+            assert all((h(K(p * s)) - a).valuation() >= N for h, a in zip(f, integrals))
+
+
+@pytest.mark.parametrize("G, primes", [(GammaG(Gamma0(37)), [3, 5, 7, 11]), (GammaG(Gamma0(43)), [3, 5, 7]),
+                                       (Gamma_sp_plus(11), [3, 5, 7, 13]), (GammaG(Gamma0(97)), [3])], ids=str)
+def test_disc_bound(G, primes):
+    "The bounds of Strassmann are between the numbers of known points and the bounds of Coleman."
+    D = G.holomorphic_differentials()
+    V = D.rank_zero_subspace()
+    points = _rational_points(G, D)
+    for p in primes:
+        coleman = V.chabauty_bounds(p)
+        reductions = [D.reduction(P, p) for P in points]
+        for P, n in coleman.items():
+            known = [Q for Q, R in zip(points, reductions) if R == P]
+            m = V.disc_bound(known[0] if known else [GF(p)(c) for c in P], p)
+            assert len(known) <= m <= n
+            if known:
+                zeros = V.zeros_in_disc(known[0], p, 12)
+                assert len(known) <= len(zeros) <= m
+                K = Qp(p, 12)
+                for Q in known:
+                    Q = D._local_data(D._coordinates([K(c) for c in Q]))[0]
+                    assert any(all((a - b).valuation() >= 6 for a, b in zip(Q, R)) for R in zeros)

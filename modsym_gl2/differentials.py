@@ -212,6 +212,7 @@ from sage.rings.infinity import infinity
 from sage.rings.integer_ring import ZZ
 from sage.rings.padics.factory import Qp
 from sage.rings.padics.padic_generic import pAdicGeneric
+from sage.rings.padics.precision_error import PrecisionError
 from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.power_series_ring import PowerSeriesRing
 from sage.rings.rational_field import QQ
@@ -1792,6 +1793,527 @@ class HolomorphicDifferentials(SageObject):
         """
         return {P: n + 1 if n < p - 2 else infinity for P, n in self.vanishing_orders(p).items()}
 
+    ###########################################################################
+    # residue discs
+    ###########################################################################
+
+    def _points_mod_p(self, p):
+        r"""
+        Return the points of the reduction of the model modulo `p` with coordinates in
+        `\GF{p}`.
+
+        OUTPUT: a list of tuples, normalized as the points of :meth:`vanishing_orders`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(37)).holomorphic_differentials()._points_mod_p(3)
+            [(0, 0, 1), (0, 2, 1), (2, 0, 1), (2, 2, 1), (1, 0, 1), (1, 2, 1)]
+        """
+        A = self.ambient()
+        p = A._check_prime(p)
+        F = GF(p)
+        return [tuple(A._local_data([F(x) for x in P])[0]) for _, P in closed_points(A._curve, A._genus, p, 1)]
+
+    def _lift(self, P, prec):
+        r"""
+        Return a point with `p`-adic coordinates whose reduction modulo `p` is a given point.
+
+        INPUT:
+
+        - ``P`` -- a list of elements of `\GF{p}`, the coordinates of a point of the
+          reduction of the model modulo `p`
+
+        - ``prec`` -- positive integer; the precision of the result
+
+        OUTPUT: a list of elements of `\QQ_p`, the coordinates of a point of the model whose
+        reduction is `P`. In the chart at `P`, see :meth:`_chart`, the free coordinate is an
+        integer, and the dependent coordinates are computed with Newton's method.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: D = GammaG(Gamma0(37)).holomorphic_differentials()
+            sage: F = GF(5)
+            sage: P = D._lift([F(3), F(2), F(1)], 6); P
+            [3 + 5 + 5^2 + 3*5^3 + 4*5^4 + 4*5^5 + O(5^6), 2 + O(5^6), 1 + O(5^6)]
+            sage: D.reduction(P, 5)
+            (3, 2, 1)
+            sage: F, = D._local_model()[0]
+            sage: F(*P)
+            O(5^6)
+        """
+        A = self.ambient()
+        P, (_, free, rows, dependent) = A._local_data(A._coordinates(P))
+        p = P[0].parent().characteristic()
+        equations = A._local_model()[0]
+        variables = equations[0].parent().gens()
+        equations = [equations[i] for i in rows]
+        derivatives = [[f.derivative(variables[j]) for j in dependent] for f in equations]
+        K = Qp(p, prec)
+        x = [K(ZZ(c)) for c in P]
+        # Newton's method; the precision doubles in each step
+        for _ in range(ZZ(prec).nbits() + 1):
+            M = matrix(K, [[d(*x) for d in row] for row in derivatives])
+            e = M.solve_right(vector(K, [f(*x) for f in equations]))
+            for j, c in zip(dependent, e):
+                x[j] -= c
+        return x
+
+    def _disc_point(self, P, p, prec):
+        r"""
+        Return the prime number and a point with rational or `p`-adic coordinates in a
+        residue disc.
+
+        INPUT:
+
+        - ``P`` -- a point whose coordinates are rational numbers, `p`-adic numbers or
+          elements of `\GF{p}`; in the last case, the result is a point of its residue disc,
+          see :meth:`_lift`
+
+        - ``p`` -- a prime number or ``None``; the default is the prime number of the
+          coordinates
+
+        - ``prec`` -- positive integer; the precision of the lift
+
+        OUTPUT: a pair ``(p, P)``
+
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: D = GammaG(Gamma0(37)).holomorphic_differentials()
+            sage: D._disc_point([0, 0], 5, 10)
+            (5, [0, 0, 1])
+            sage: D._disc_point([Qp(5)(0), 0], None, 10)[0]
+            5
+            sage: for P, p in [([0, 0], None), ([Qp(5)(0), 0], 3), ([GF(3)(0), 0], 5)]:
+            ....:     try:
+            ....:         D._disc_point(P, p, 10)
+            ....:     except ValueError as error:
+            ....:         print(error)
+            the prime number p must be given, or the coordinates must be p-adic numbers or elements of GF(p)
+            the coordinates do not belong to the prime number 3
+            the coordinates do not belong to the prime number 5
+        """
+        A = self.ambient()
+        P = A._coordinates(P)
+        K = P[0].parent()
+        if isinstance(K, pAdicGeneric):
+            q = K.prime()
+        elif K is QQ:
+            q = None
+        elif K.is_finite() and K.degree() == 1:
+            q = K.characteristic()
+        else:
+            raise ValueError("the coordinates must be rational numbers, p-adic numbers or elements of GF(p)")
+        if p is None:
+            if q is None:
+                raise ValueError("the prime number p must be given, or the coordinates must be p-adic numbers or "
+                                 "elements of GF(p)")
+            p = q
+        p = A._check_prime(p)
+        if q is not None and q != p:
+            raise ValueError(f"the coordinates do not belong to the prime number {p}")
+        if K.is_finite():
+            P = A._lift(P, prec)
+        return p, P
+
+    def _disc_integrals(self, P, p, prec):
+        r"""
+        Return the integrals of the differentials of the basis of the space of all
+        differentials, from a point to the points of its residue disc.
+
+        INPUT:
+
+        - ``P`` -- a point whose coordinates are rational numbers or `p`-adic numbers
+
+        - ``p`` -- the prime number
+
+        - ``prec`` -- positive integer
+
+        OUTPUT: a tuple ``(P, chart, series)``. ``P`` is the point with normalized `p`-adic
+        coordinates, and ``chart`` is the chart at its reduction, see :meth:`_local_data`.
+        ``series`` is a list of power series `\lambda_i(t)` modulo `t^{m + 1}`, where `t` is
+        the local parameter of :meth:`local_parameter`. If `t \in p\ZZ_p`, then the integral
+        of the `i`-th differential from `P` to the point with the local parameter `t` is
+        `\lambda_i(t)`, modulo `p^n`, where `n` is ``prec``.
+
+        ALGORITHM:
+
+        As in :meth:`tiny_integrals`, the coefficient of `t^j` in `\lambda_i` has a valuation
+        of at least `\beta - v_p(j)`, so the terms with `j > m` are divisible by `p^n` if
+        `\beta + m + 1 - \log_p(m + 1) \ge n`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: D = GammaG(Gamma0(37)).holomorphic_differentials()
+            sage: P, chart, series = D._disc_integrals([0, 0], 5, 5)
+            sage: P, chart
+            ([0, 0, 1 + O(5^17)], (2, 0, [0], [1]))
+            sage: series[0]
+            (1 + O(5^17))*t + (2 + O(5^17))*t^2 + (3 + 2*5^2 + 3*5^3 + 5^4 + 3*5^5 + 5^6 + 3*5^7 + 5^8 + 3*5^9 + 5^10 + 3*5^11 + 5^12 + 3*5^13 + 5^14 + 3*5^15 + 5^16 + O(5^17))*t^3 + (1 + 2*5 + 3*5^3 + 2*5^4 + 2*5^5 + 2*5^6 + 2*5^7 + 2*5^8 + 2*5^9 + 2*5^10 + 2*5^11 + 2*5^12 + 2*5^13 + 2*5^14 + 2*5^15 + 2*5^16 + O(5^17))*t^4 + (5 + 5^2 + 4*5^3 + O(5^16))*t^5 + O(t^6)
+        """
+        A = self.ambient()
+        prec = ZZ(prec)
+        # find the chart, and the number of terms
+        K = Qp(p, prec + 10)
+        Q, chart = A._local_data(A._coordinates([K(x) for x in P]))
+        kappa, denominator = A._local_denominator(chart)
+        beta = kappa.valuation(p) - denominator(*Q).valuation()
+        m = ZZ(1)
+        while beta + m + 1 - (m + 1).exact_log(p) < prec:
+            m += 1
+        K = Qp(p, prec + max(0, -beta) + 2 * (m + 1).exact_log(p) + 10)
+        Q, _ = A._local_data(A._coordinates([K(x) for x in P]))
+        return Q, chart, [a.integral() for a in A._expansions(Q, m, chart)]
+
+    def integrals_in_disc(self, P, p=None, prec=20):
+        r"""
+        Return the integrals of the differentials of the basis, from a point to the points
+        of its residue disc, as power series in the local parameter.
+
+        INPUT:
+
+        - ``P`` -- a point of the model whose coordinates are rational numbers or `p`-adic
+          numbers, see :meth:`local_parameter`
+
+        - ``p`` -- an odd prime number that does not divide the level (default: the prime
+          number of the `p`-adic numbers); the model must have good reduction at `p`
+
+        - ``prec`` -- positive integer (default: `20`)
+
+        OUTPUT: a list of power series `\lambda(t)` with `p`-adic coefficients, one for each
+        differential `\omega` of the basis. Let `t` be the local parameter of
+        :meth:`local_parameter` at the point with the `p`-adic coordinates of `P`. Then the
+        residue disc of `P` consists of the points where `t \in p\ZZ_p`, and the integral
+        `\int_P^Q \omega` is `\lambda(t(Q))` modulo `p^n`, where `n` is ``prec``.
+
+        EXAMPLES:
+
+        The rational point `(0, 0)` of `X_0(37)`, and the integral of the differential of
+        the newform of analytic rank zero, which annihilates `J(\QQ)`::
+
+            sage: from modsym_gl2.all import *
+            sage: D = GammaG(Gamma0(37)).holomorphic_differentials()
+            sage: V = D.rank_zero_subspace(); V.basis()
+            [(1/(2*y + 1)) d(x)]
+            sage: D.local_parameter([Qp(5)(0), 0])
+            x
+            sage: f, = V.integrals_in_disc([0, 0], 5, 6); f
+            (1 + O(5^6))*t + (2 + O(5^6))*t^2 + (3 + 2*5^2 + 3*5^3 + 5^4 + 3*5^5 + O(5^6))*t^3 + (1 + 2*5 + 3*5^3 + 2*5^4 + 2*5^5 + O(5^6))*t^4 + (5 + 5^2 + 4*5^3 + O(5^7))*t^5 + (4 + 3*5 + 5^2 + 4*5^3 + 4*5^4 + 2*5^5 + O(5^6))*t^6 + O(t^7)
+
+        The point `Q` of the residue disc with `x = 5`, and the tiny integral from `(0, 0)` to
+        `Q`::
+
+            sage: F, H = GammaG(Gamma0(37)).hyperelliptic_model().hyperelliptic_polynomials()
+            sage: K = Qp(5, 6)
+            sage: Y = polygen(K)
+            sage: y, = [y for y in (Y^2 + H(5)*Y - F(5)).roots(multiplicities=False) if y.valuation() > 0]
+            sage: V.tiny_integrals([0, 0], [K(5), y], prec=6)[0] == f(K(5))
+            True
+        """
+        A = self.ambient()
+        p, P = A._disc_point(P, p, 2*prec + 20)
+        _, _, series = A._disc_integrals(P, p, prec)
+        L = series[0].base_ring()
+        S = PowerSeriesRing(Qp(p, prec), 't')
+        result = []
+        for row in self.basis_matrix().rows():
+            f = sum((L(c) * s for c, s in zip(row, series) if c), series[0].parent()(0))
+            result.append(S(f.list(), series[0].prec()))
+        return result
+
+    def _disc_minimum(self, P, p, prec):
+        r"""
+        Return the smallest number of zeros in a residue disc of the integrals of the
+        differentials in this space, and a function where it is attained.
+
+        OUTPUT: a tuple ``(n, f, P, chart)``. ``P`` is the normalized `p`-adic point, and
+        ``chart`` the chart at its reduction. ``f`` is a list `f_1, \ldots, f_m` of
+        `p`-adic integers, not all divisible by `p`, such that `\sum_j f_j z^j` is a multiple
+        of `\int_P^{t = pz} \omega` for a differential `\omega` in this space, modulo
+        `p^k` for some `k \ge 1`. Its reduction modulo `p` has the degree `n`, which is the
+        smallest possible. See :meth:`disc_bound`.
+        """
+        A = self.ambient()
+        p, P = A._disc_point(P, p, 2*prec + 20)
+        P, chart, series = A._disc_integrals(P, p, prec)
+        L = series[0].base_ring()
+        m = series[0].prec() - 1
+        rows = []
+        errors = []
+        for row in self.basis_matrix().rows():
+            f = sum((L(c) * s for c, s in zip(row, series) if c), series[0].parent()(0))
+            rows.append([f[j] * L(p)**j for j in range(1, m + 1)])
+            # the terms of degree more than m of the series have valuations of at least prec
+            errors.append(prec + min(c.valuation(p) for c in row if c))
+        n, f = _strassmann(rows, errors)
+        return n, f, P, chart
+
+    def disc_bound(self, P, p=None, prec=20):
+        r"""
+        Return an upper bound for the number of rational points in a residue disc, by the
+        theorem of Strassmann.
+
+        The differentials of this space must annihilate `J(\QQ)`, where `J` is the Jacobian of
+        the modular curve, for example those of :meth:`rank_zero_subspace`.
+
+        INPUT:
+
+        - ``P`` -- a point of the model whose coordinates are rational numbers, `p`-adic
+          numbers or elements of `\GF{p}`; it need not be a rational point
+
+        - ``p`` -- an odd prime number that does not divide the level (default: the prime
+          number of the coordinates); the model must have good reduction at `p`
+
+        - ``prec`` -- positive integer (default: `20`); the `p`-adic precision of the
+          computation. An error is raised if it is too small.
+
+        OUTPUT: a positive integer `n`; the number of rational points of the model in the
+        residue disc of `P` is at most `n`
+
+        ALGORITHM:
+
+        Let `t` be the local parameter at `P`, see :meth:`integrals_in_disc`, and let `t =
+        pz`. For a differential `\omega` in this space, the integral `\lambda_\omega(z) =
+        \int_P^{t = pz} \omega` is a power series in `z`. Let `M` be the `\ZZ_p`-module of
+        these power series that have `p`-adic integral coefficients. The coefficients of the
+        series in `M` tend to zero, so the reductions modulo `p` are polynomials. Let `n`
+        be the smallest degree of a nonzero reduction, and let `f \in M` be a series whose
+        reduction has the degree `n`. By the theorem of Strassmann, `f(z) = c` has at most
+        `n` solutions `z \in \ZZ_p`, for every constant `c`; this is clear if `v_p(c) < 0`.
+
+        Suppose that `Q_0` is a rational point, and let `c = -\int_{Q_0}^P \omega`. If `Q`
+        is a rational point in the disc of `P`, then `\lambda_\omega(z(Q)) = \int_{Q_0}^Q
+        \omega + c = c`, because `\omega` annihilates `J(\QQ)`. So there are at most `n`
+        rational points in the disc.
+
+        We compute a basis of `M` whose reductions are linearly independent with Gaussian
+        elimination, choosing unit pivots, and then the smallest degree with linear algebra
+        modulo `p`. The bound `n` is at most the bound of :meth:`chabauty_bounds`, and it is
+        also finite if the order of vanishing of the reductions is at least `p - 2`.
+
+        EXAMPLES:
+
+        The differentials of the newforms of rank zero on `X_{D_{10}}(11)`. The bound is one
+        in every residue disc modulo `7`, as with :meth:`chabauty_bounds`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: D = G.holomorphic_differentials()
+            sage: V = D.rank_zero_subspace()
+            sage: {P: V.disc_bound(P) for P in V.vanishing_orders(7)}
+            {(0, 0, 6, 0, 1, 1): 1,
+             (0, 0, 6, 0, 4, 1): 1,
+             (2, 0, 1, 0, 0, 1): 1,
+             (2, 1, 4, 2, 1, 1): 1,
+             (2, 2, 2, 1, 0, 0): 1,
+             (2, 2, 3, 1, 0, 0): 1,
+             (2, 3, 5, 4, 5, 1): 1,
+             (2, 3, 6, 5, 1, 0): 1,
+             (4, 0, 5, 4, 4, 1): 1,
+             (6, 3, 6, 0, 0, 1): 1}
+
+        The reduction of a single differential modulo `5` vanishes to the order five at
+        two points. The bound of Coleman is infinite, but the bound of Strassmann is not::
+
+            sage: W = D.decomposition()[3]
+            sage: P = (1, 0, 0, 2, 2, 1)
+            sage: W.vanishing_orders(5)[P], W.chabauty_bounds(5)[P]
+            (5, +Infinity)
+            sage: W.disc_bound([GF(5)(c) for c in P])
+            1
+
+        TESTS::
+
+            sage: V.span([]).disc_bound([GF(7)(c) for c in P])
+            Traceback (most recent call last):
+            ...
+            ValueError: the space must not be zero
+        """
+        if not self.dimension():
+            raise ValueError("the space must not be zero")
+        return self._disc_minimum(P, p, prec)[0]
+
+    def zeros_in_disc(self, P, p=None, prec=20):
+        r"""
+        Return the zeros of an integral in the residue disc of a rational point.
+
+        The differentials of this space must annihilate `J(\QQ)`, where `J` is the Jacobian of
+        the modular curve, for example those of :meth:`rank_zero_subspace`.
+
+        INPUT:
+
+        - ``P`` -- a point of the model whose coordinates are rational numbers or `p`-adic
+          numbers
+
+        - ``p`` -- an odd prime number that does not divide the level (default: the prime
+          number of the `p`-adic numbers); the model must have good reduction at `p`
+
+        - ``prec`` -- positive integer (default: `20`)
+
+        OUTPUT: a list of points of the residue disc of `P`, with `p`-adic coordinates. They
+        are the zeros of `Q \mapsto \int_P^Q \omega` for a differential `\omega` in this
+        space, which is chosen as in :meth:`disc_bound`. Their number is at most the
+        result of :meth:`disc_bound`. If `P` is a rational point, then every rational point
+        in the residue disc of `P` is one of them. The point `P` is the first one.
+
+        The zeros are computed with the method ``roots`` of polynomials over `\QQ_p`, and
+        their precision may be smaller than ``prec``.
+
+        EXAMPLES:
+
+        The rational point `(0, 0)` of `X_0(37)` is the only rational point in its residue
+        disc modulo `5`::
+
+            sage: from modsym_gl2.all import *
+            sage: V = GammaG(Gamma0(37)).holomorphic_differentials().rank_zero_subspace()
+            sage: V.zeros_in_disc([0, 0], 5, 10)
+            [[0, 0, 1 + O(5^10)]]
+
+        TESTS::
+
+            sage: V.span([]).zeros_in_disc([0, 0], 5)
+            Traceback (most recent call last):
+            ...
+            ValueError: the space must not be zero
+        """
+        if not self.dimension():
+            raise ValueError("the space must not be zero")
+        A = self.ambient()
+        n, f, P, chart = self._disc_minimum(P, p, prec)
+        K = f[0].parent()
+        p = K.prime()
+        R = PolynomialRing(K, 'z')
+        # z = 0 is a zero; the other ones are the zeros of f/z in Z_p
+        roots = [K(0)] + [z for z in R(f).roots(multiplicities=False) if z.valuation() >= 0]
+        x = A._local_coordinates(P, chart, prec)
+        L = Qp(p, prec)
+        return [[L(c(p * z)) for c in x] for z in roots]
+
+    def chabauty(self, p, points=(), prec=20, sieve=True):
+        r"""
+        Return upper bounds for the numbers of rational points in the residue discs modulo
+        `p`.
+
+        The differentials of this space must annihilate `J(\QQ)`, where `J` is the Jacobian of
+        the modular curve, for example those of :meth:`rank_zero_subspace`.
+
+        INPUT:
+
+        - ``p`` -- an odd prime number that does not divide the level; the model must have
+          good reduction at `p`
+
+        - ``points`` -- (default: no points) a list of known rational points of the model:
+          lists of rational coordinates, or closed points of degree one
+
+        - ``prec`` -- positive integer (default: `20`); the `p`-adic precision of the
+          computation
+
+        - ``sieve`` -- boolean (default: ``True``); whether to use the Mordell-Weil sieve
+          for the residue discs that contain none of the known points, see
+          :meth:`~modsym_gl2.group.GammaG_class.mordell_weil_sieve`
+
+        OUTPUT: a dictionary. Its keys are the points of the reduction of the model modulo
+        `p` with coordinates in `\GF{p}`, as for :meth:`vanishing_orders`. The value of a
+        point `\bar P` is a pair `(k, n)`: `k` of the known points reduce to `\bar P`, and at
+        most `n` rational points reduce to `\bar P`. So if `k = n` for all points, then the
+        known points are all rational points of the model.
+
+        ALGORITHM:
+
+        The bound `n` is the one of :meth:`disc_bound`, at a known point of the disc, or at
+        a point with `p`-adic coordinates whose reduction is `\bar P`. If the disc contains
+        none of the known points and ``sieve`` is ``True``, then the Mordell-Weil sieve
+        checks whether a rational point can reduce to `\bar P`; if it proves that this is
+        not the case, then `n = 0`.
+
+        EXAMPLES:
+
+        The six known rational points of `X_{\mathrm{sp}}^+(11)`. Modulo `3`, each residue disc
+        contains one of them, and at most one rational point. So they are all rational
+        points::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_sp_plus(11)
+            sage: V = G.holomorphic_differentials().rank_zero_subspace()
+            sage: points = [[1, 0, 0], [1, -1, 0], [0, 0], [0, -1], [1, -1], [1, -3]]
+            sage: V.chabauty(3, points, sieve=False)
+            {(0, 0, 1): (1, 1),
+             (0, 2, 1): (1, 1),
+             (1, 0, 0): (1, 1),
+             (1, 0, 1): (1, 1),
+             (1, 2, 0): (1, 1),
+             (1, 2, 1): (1, 1)}
+
+        Modulo `5`, two residue discs contain none of the known points, and the bound for
+        them is two. The sieve proves that they contain no rational points::
+
+            sage: V.chabauty(5, points, sieve=False)
+            {(0, 0, 1): (1, 1),
+             (0, 4, 1): (1, 1),
+             (1, 0, 0): (1, 1),
+             (1, 2, 1): (1, 1),
+             (1, 4, 0): (1, 1),
+             (1, 4, 1): (1, 1),
+             (4, 1, 1): (0, 2),
+             (4, 4, 1): (0, 2)}
+            sage: bounds = V.chabauty(5, points); bounds
+            {(0, 0, 1): (1, 1),
+             (0, 4, 1): (1, 1),
+             (1, 0, 0): (1, 1),
+             (1, 2, 1): (1, 1),
+             (1, 4, 0): (1, 1),
+             (1, 4, 1): (1, 1),
+             (4, 1, 1): (0, 0),
+             (4, 4, 1): (0, 0)}
+            sage: all(k == n for k, n in bounds.values())
+            True
+
+        TESTS::
+
+            sage: V.chabauty(5, [[0, 0], [0, 1]])
+            Traceback (most recent call last):
+            ...
+            ValueError: the point is not on the model of the modular curve
+            sage: V.chabauty(3, [[0, 0], [0, 0, 1]], sieve=False)[(0, 0, 1)]
+            (1, 1)
+            sage: from modsym_gl2.heegner import ClosedPoint
+            sage: K.<a> = QuadraticField(17)
+            sage: P = ClosedPoint(G.hyperelliptic_model(), [2, (a - 15)/2, 1], None, K)
+            sage: P.degree()
+            2
+            sage: V.chabauty(5, [P])
+            Traceback (most recent call last):
+            ...
+            ValueError: the closed points must have degree one
+        """
+        A = self.ambient()
+        p = A._check_prime(p)
+        unique = {}
+        for P in points:
+            if isinstance(P, ClosedPoint):
+                if P.degree() != 1:
+                    raise ValueError("the closed points must have degree one")
+                P = P.coordinates()
+            # a point that is given twice is counted once
+            unique.setdefault(tuple(A._local_data(A._coordinates(P))[0]), P)
+        points = list(unique.values())
+        known = {}
+        for P in points:
+            known.setdefault(A.reduction(P, p), []).append(P)
+        discs = A._points_mod_p(p)
+        unknown = [P for P in discs if P not in known]
+        excluded = []
+        if sieve and unknown:
+            excluded = A._group._mordell_weil_sieve().excluded_points(p, unknown)
+        result = {}
+        for P in discs:
+            Q = known.get(P, [])
+            result[P] = (len(Q), 0 if P in excluded else self.disc_bound(Q[0] if Q else list(P), p, prec))
+        return result
+
 
 class HolomorphicDifferentialsSubspace(HolomorphicDifferentials):
     r"""
@@ -2434,6 +2956,85 @@ def _integral_basis(B):
     """
     B = (B.denominator() * B).change_ring(ZZ).saturation().LLL()
     return matrix(QQ, [v if next(a for a in v if a) > 0 else -v for v in B.rows()])
+
+
+def _strassmann(rows, errors):
+    r"""
+    Return the smallest Strassmann number of the nonzero linear combinations of some power
+    series with `p`-adic coefficients.
+
+    INPUT:
+
+    - ``rows`` -- a nonempty list of lists of the same length `m`; the entries are elements
+      of `\QQ_p`, the coefficients of `z, z^2, \ldots, z^m` in power series `f_i`, which are
+      linearly independent
+
+    - ``errors`` -- a list of integers `e_i`; the coefficients of `z^j` in `f_i` for `j > m`
+      have valuations of at least `e_i`
+
+    OUTPUT: a pair ``(n, f)``. Let `M` be the `\ZZ_p`-module of the linear combinations of
+    the series `f_i` whose coefficients are `p`-adic integers. Then `n` is the smallest
+    degree of the reduction of a series in `M` modulo `p`, and ``f`` is the list of the
+    coefficients of `z, \ldots, z^m` of a series in `M` where it is attained. An error is
+    raised if the precision is too small to compute `n`.
+
+    ALGORITHM:
+
+    Gaussian elimination: we divide each series by a power of `p`, such that its
+    coefficients are integral and one of them is a unit, choose such a coefficient as the
+    pivot, and remove this coefficient from the other series. The reductions of the
+    resulting series are linearly independent, so they are a basis of the reduction of `M`.
+
+    EXAMPLES:
+
+    The series `z + z^3` and `z + 3z^2 + z^3` have the same reduction modulo `3`, of degree
+    three. Their difference, divided by `3`, is `z^2`; so the smallest degree is two::
+
+        sage: from modsym_gl2.differentials import _strassmann
+        sage: K = Qp(3, 10)
+        sage: n, f = _strassmann([[K(1), K(0), K(1)], [K(1), K(3), K(1)]], [10, 10]); n
+        2
+        sage: [c.residue() for c in f]
+        [0, 1, 0]
+
+    TESTS::
+
+        sage: _strassmann([[K(3), K(9), K(0)]], [1])
+        Traceback (most recent call last):
+        ...
+        PrecisionError: the precision is too small, use a larger value of prec
+    """
+    K = rows[0][0].parent()
+    p = K.prime()
+    precision_error = PrecisionError("the precision is too small, use a larger value of prec")
+    rows = [(list(row), ZZ(e)) for row, e in zip(rows, errors)]
+    basis = []
+    while rows:
+        normalized = []
+        for row, e in rows:
+            valuations = [c.valuation() for c in row if not c.is_zero()]
+            if not valuations:
+                raise precision_error
+            v = min(valuations)
+            row = [c / K(p)**v for c in row]
+            e -= v
+            if e < 1 or any(c.precision_absolute() < 1 for c in row):
+                raise precision_error
+            normalized.append((row, e))
+        (row, e), rows = normalized[0], normalized[1:]
+        j = next(j for j, c in enumerate(row) if c.valuation() == 0)
+        u = row[j]
+        row = [c / u for c in row]
+        basis.append((row, e))
+        rows = [([c - s[j] * d for c, d in zip(s, row)], min(es, e + s[j].valuation())) for s, es in rows]
+    m = len(basis[0][0])
+    B = matrix(GF(p), [[c.residue() for c in row] for row, _ in basis])
+    # the smallest degree is the largest pivot in the reversed order of the columns
+    E = B.matrix_from_columns(range(m - 1, -1, -1)).echelon_form()
+    k = max(E.pivots())
+    u = B.solve_left(vector(GF(p), list(reversed(E.row(E.pivots().index(k))))))
+    f = [sum(K(ZZ(a)) * row[i] for a, (row, _) in zip(u, basis)) for i in range(m)]
+    return m - k, f
 
 
 def _theta(P, f):
