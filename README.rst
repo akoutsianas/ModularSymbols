@@ -19,7 +19,11 @@ modulo N is in G. The package computes
 
 - Heegner points on X_G, the groups J(𝔽_p), where J is the Jacobian of X_G, divisors
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
-  proofs that a prime number does not divide the index of a subgroup.
+  proofs that a prime number does not divide the index of a subgroup;
+
+- local expansions of the holomorphic differentials at points, their p-adic integrals in
+  residue discs, and the bounds of Chabauty and Coleman for the numbers of rational points
+  in residue discs.
 
 Sage itself can work with modular symbols and modular forms for the groups Γ₀(N),
 Γ₁(N) and Γ_H(N) only.
@@ -470,7 +474,7 @@ The Hecke operators act on the differentials, and the decomposition gives the di
 of each newform. On X_D₁₀(11), the coordinate x₀ is the differential of the newform of
 analytic rank one. The differentials of the newforms of rank zero annihilate J(ℚ): their
 p-adic integrals vanish on J(ℚ). So they are the differentials for the method of Chabauty and
-Coleman::
+Coleman, see `Local expansions, p-adic integrals and Chabauty`_::
 
     sage: H = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
     sage: E = H.holomorphic_differentials()
@@ -705,6 +709,78 @@ dependent; here the rank is one::
     sage: W = MordellWeilGroup(G)
     sage: W.is_independent([E]), W.is_independent([E, [(1, P3), (-1, P4)]])
     (True, False)
+
+
+Local expansions, p-adic integrals and Chabauty
+-----------------------------------------------
+
+Let P be a point of the model, with coordinates in a number field, a finite field or a
+p-adic field. The method ``local_parameter`` returns a local parameter t at P: the quotient
+of two coordinates, minus its value at P. The method ``expansion`` returns the power series
+a(t) such that a differential is a(t) dt. If P has coordinates in a finite field of
+characteristic p, then it is the expansion of the reduction of the differential modulo p.
+The differential x₀ of the newform of rank one vanishes at the Heegner point of
+discriminant -7::
+
+    sage: D = G.holomorphic_differentials()
+    sage: P, = G.heegner_points(-7); P
+    {(0 : -a - 3 : -1 : 0 : a + 4 : 1) | a^2 - a - 19 = 0}
+    sage: D.local_parameter(P)
+    x0/x5
+    sage: w = D([1, 0, 0, 0, 0, 0]); w.polynomial()
+    x0
+    sage: w.expansion(P, 3)
+    (-1/14*a + 5/14)*t + (-12/343*a + 213/1372)*t^2 + O(t^3)
+
+The method ``rank_zero_subspace`` returns the subspace of the differentials of the newforms of
+analytic rank zero, which annihilate J(ℚ). Let p be an odd prime number that does not
+divide N, such that the model has good reduction at p. For every point P̄ of the reduction
+of the model with coordinates in 𝔽_p, the method ``vanishing_orders`` returns the smallest
+order n at P̄ of the reductions of the differentials. If n < p - 2, then at most n + 1
+rational points reduce to P̄, by the theorem of Coleman [C]_, see also [MP]_. The method
+``chabauty_bounds`` returns these bounds. Modulo 7, every residue disc contains at most one
+rational point, so X_D₁₀(11) has at most ten rational points::
+
+    sage: W = D.rank_zero_subspace(); W.dimension()
+    5
+    sage: bounds = W.chabauty_bounds(7)
+    sage: len(bounds), set(bounds.values())
+    (10, {1})
+
+The differential of a single newform can vanish to a higher order. The method ``span``
+returns the subspace that is spanned by some differentials::
+
+    sage: v = D.decomposition()[3].basis()[0]; v.polynomial()
+    3*x0 + 4*x1 + 6*x2 - 8*x3 - 2*x5
+    sage: D.span([v]).vanishing_orders(5)
+    {(1, 0, 0, 2, 2, 1): 5,
+     (2, 0, 0, 3, 3, 1): 5,
+     (3, 3, 3, 1, 0, 0): 0,
+     (4, 4, 2, 1, 0, 0): 0}
+
+The method ``tiny_integrals`` returns the p-adic integrals of the differentials of the basis
+between two points in the same residue disc. The points can have rational or p-adic
+coordinates, and ``reduction`` returns their reductions modulo p. Two rational points of
+X_ns⁺(17)::
+
+    sage: S = Gamma_ns_plus(17).holomorphic_differentials()
+    sage: P1, P2 = [-2, 4, 2, 3, 6, 5], [-1, -1, 1, 0, 0, 1]
+    sage: S.reduction(P1, 3), S.reduction(P2, 3)
+    ((2, 2, 1, 0, 0, 1), (2, 2, 1, 0, 0, 1))
+    sage: S.tiny_integrals(P1, P2, 3, 5)
+    (2*3 + 3^2 + O(3^5), 2*3 + 3^2 + 3^3 + 2*3^4 + O(3^5), 3 + 2*3^2 + 3^4 + O(3^5), 3^2 + 2*3^4 + O(3^5), 3^2 + O(3^5), 3 + 2*3^3 + 2*3^4 + O(3^5))
+
+For a point of degree d, the method ``expansion_matrix`` gives the matrix of the criterion of
+Siksek [S]_ for symmetric powers. The Heegner point P of discriminant -7 has coordinates in
+ℚ(√77), and its reduction modulo 3 consists of two conjugate points over 𝔽₉. The matrix of
+the values of the differentials of rank zero at these points has rank two. So, under the
+conditions of [S]_, P is the only point of degree two in its residue class modulo 3::
+
+    sage: K = P.field(); F = K.residue_field(K.prime_above(3))
+    sage: Q = [F(c) for c in P.coordinates()]
+    sage: M = W.expansion_matrix(Q, 1).augment(W.expansion_matrix([c^3 for c in Q], 1))
+    sage: M.rank()
+    2
 
 
 Maps between modular curves
@@ -1004,6 +1080,10 @@ maps are compared with the Fourier expansions d f(dτ), with compositions of Atk
 involutions and natural maps, and with the dimensions of the old forms in Sage.
 The holomorphic differentials in the coordinates of the models are compared with the Fourier
 expansions of the cusp forms, and their decomposition with the coefficients of the newforms.
+Their local expansions at cusps are compared with the Fourier expansions, the orders of
+vanishing modulo p with intersection multiplicities and with the formulas for
+hyperelliptic curves, and the tiny integrals with the integrals of Fourier expansions. The
+tiny integrals must be additive, and compatible with the hyperelliptic involution.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature. The images of divisors in the groups J(𝔽_p)/ℓJ(𝔽_p) are compared
 with the multiples of ℓ in these groups.
@@ -1034,7 +1114,8 @@ Files
     the map from a modular curve to the j-line
 
 ``differentials.py``
-    holomorphic differentials on modular curves, and the differentials of the newforms
+    holomorphic differentials on modular curves, the differentials of the newforms, local
+    expansions, tiny p-adic integrals, and the bounds of Chabauty and Coleman
 
 ``maps.py``
     maps between modular curves, Atkin–Lehner involutions, degeneracy maps and quotients
@@ -1064,11 +1145,19 @@ References
    principle for isogenies*, Algebra & Number Theory 8 (2014), 1201–1229,
    `arXiv:1306.6818 <https://arxiv.org/abs/1306.6818>`_.
 
+.. [C] R. F. Coleman, *Effective Chabauty*, Duke Math. J. 52 (1985), 765–770.
+
 .. [KM] K. Khuri-Makdisi, *Linear algebra algorithms for divisors on an algebraic curve*,
    Math. Comp. 73 (2004), 333–357, `arXiv:math/0105182 <https://arxiv.org/abs/math/0105182>`_.
 
+.. [MP] W. McCallum, B. Poonen, *The method of Chabauty and Coleman*, in: Explicit methods in
+   number theory, Panoramas et Synthèses 36, Soc. Math. France, 2012, 99–117.
+
 .. [RZ] J. Rouse, D. Zureick-Brown, *Elliptic curves over ℚ and 2-adic images of Galois*,
    Research in Number Theory 1 (2015), `arXiv:1402.5997 <https://arxiv.org/abs/1402.5997>`_.
+
+.. [S] S. Siksek, *Chabauty for symmetric powers of curves*, Algebra & Number Theory 3
+   (2009), 209–236.
 
 .. [Z] D. Zywina, *Explicit open images for elliptic curves over ℚ*,
    `arXiv:2206.14959 <https://arxiv.org/abs/2206.14959>`_.

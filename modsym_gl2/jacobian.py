@@ -436,51 +436,7 @@ class JacobianModP(SageObject):
             sage: [F.change_ring(K)(*(y(a) for y in x)) for F in G.canonical_model().defining_polynomials()]
             [0, 0, 0, 0, 0, 0]
         """
-        F, g, p = self._field, self._genus, self._p
-        R = PolynomialRing(F, 'x')
-        t = R.gen()
-        if self._hyperelliptic:
-            f, h = (R(P.list()) for P in self._heegner._curve.hyperelliptic_polynomials())
-            # the y-coordinates of the points at infinity are the zeros of this polynomial
-            Y = R([-f[2*g + 2], h[g + 1], 1])
-            if degree == 1:
-                for y in Y.roots(multiplicities=False):
-                    yield t, [R.one(), R(y), R.zero()]
-            elif Y.is_irreducible():
-                yield Y, [R.one(), t, R.zero()]
-            # the degree of the x-coordinate is e
-            for e in sorted({1, degree}):
-                for u in R.polynomials(max_degree=e - 1):
-                    u += t**e
-                    if not u.is_irreducible():
-                        continue
-                    K = F.extension(u, 'a') if e > 1 else F
-                    r = K.gen() if e > 1 else -u[0]
-                    x = t if e > 1 else R(r)
-                    Y = PolynomialRing(K, 'y')([-f(r), h(r), 1])
-                    if e == degree:
-                        for y in Y.roots(multiplicities=False):
-                            yield u, [x, R(y.polynomial().list()) if e > 1 else R(y), R.one()]
-                    elif Y.is_irreducible():
-                        yield R(Y.list()), [x, t, R.one()]
-            return
-        equations = [P.change_ring(F) for P in self._heegner._curve.defining_polynomials()]
-        S = equations[0].parent()
-        x = S.gens()
-        K = GF(p**degree, 'a') if degree > 1 else F
-        modulus = R(K.modulus().list()) if degree > 1 else t
-        # The points are normalised such that the first nonzero coordinate is 1.
-        fibers = [[x[0] - 1, x[1] - a] for a in F]
-        fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, g)]
-        seen = set()
-        for fiber in fibers:
-            for P in S.ideal(equations + fiber).variety(K):
-                c = tuple(P[y] for y in x)
-                if degree == 1:
-                    yield t, [R(a) for a in c]
-                elif not all(a in F for a in c) and tuple(a**p for a in c) not in seen:
-                    seen.add(c)
-                    yield modulus, [R(a.polynomial().list()) for a in c]
+        yield from closed_points(self._heegner._curve, self._genus, self._p, degree)
 
     def _point_classes(self):
         r"""
@@ -1136,6 +1092,89 @@ class JacobianModP(SageObject):
         for n, P in D:
             result = self.add(result, self.multiple(n, self.point_class(P)))
         return result
+
+
+def closed_points(curve, genus, p, degree):
+    r"""
+    Iterate over closed points of the model of a modular curve modulo `p`.
+
+    This is the function behind :meth:`JacobianModP._closed_points`, see there.
+
+    INPUT:
+
+    - ``curve`` -- the model; a canonical model in a projective space over `\QQ`, or a
+      hyperelliptic curve over `\QQ`, whose equations have integral coefficients
+
+    - ``genus`` -- integer; the genus of the curve
+
+    - ``p`` -- prime number; the model must have good reduction at `p`
+
+    - ``degree`` -- `1` or `2`; the degree of the closed points
+
+    OUTPUT: pairs `(f, x)` as in :meth:`JacobianModP._closed_points`
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.jacobian import closed_points
+        sage: X = Gamma_ns_plus(13).canonical_model()
+        sage: [x for _, x in closed_points(X, 3, 5, 1)]
+        [[1, 0, 0],
+         [1, 1, 0],
+         [1, 1, 3],
+         [1, 2, 1],
+         [1, 4, 4],
+         [1, 4, 2],
+         [1, 4, 0],
+         [0, 1, 1],
+         [0, 1, 0],
+         [0, 0, 1]]
+    """
+    F, g = GF(p), genus
+    R = PolynomialRing(F, 'x')
+    t = R.gen()
+    if hasattr(curve, 'hyperelliptic_polynomials'):
+        f, h = (R(P.list()) for P in curve.hyperelliptic_polynomials())
+        # the y-coordinates of the points at infinity are the zeros of this polynomial
+        Y = R([-f[2*g + 2], h[g + 1], 1])
+        if degree == 1:
+            for y in Y.roots(multiplicities=False):
+                yield t, [R.one(), R(y), R.zero()]
+        elif Y.is_irreducible():
+            yield Y, [R.one(), t, R.zero()]
+        # the degree of the x-coordinate is e
+        for e in sorted({1, degree}):
+            for u in R.polynomials(max_degree=e - 1):
+                u += t**e
+                if not u.is_irreducible():
+                    continue
+                K = F.extension(u, 'a') if e > 1 else F
+                r = K.gen() if e > 1 else -u[0]
+                x = t if e > 1 else R(r)
+                Y = PolynomialRing(K, 'y')([-f(r), h(r), 1])
+                if e == degree:
+                    for y in Y.roots(multiplicities=False):
+                        yield u, [x, R(y.polynomial().list()) if e > 1 else R(y), R.one()]
+                elif Y.is_irreducible():
+                    yield R(Y.list()), [x, t, R.one()]
+        return
+    equations = [P.change_ring(F) for P in curve.defining_polynomials()]
+    S = equations[0].parent()
+    x = S.gens()
+    K = GF(p**degree, 'a') if degree > 1 else F
+    modulus = R(K.modulus().list()) if degree > 1 else t
+    # The points are normalised such that the first nonzero coordinate is 1.
+    fibers = [[x[0] - 1, x[1] - a] for a in F]
+    fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, g)]
+    seen = set()
+    for fiber in fibers:
+        for P in S.ideal(equations + fiber).variety(K):
+            c = tuple(P[y] for y in x)
+            if degree == 1:
+                yield t, [R(a) for a in c]
+            elif not all(a in F for a in c) and tuple(a**p for a in c) not in seen:
+                seen.add(c)
+                yield modulus, [R(a.polynomial().list()) for a in c]
 
 
 def left_kernel(A):
