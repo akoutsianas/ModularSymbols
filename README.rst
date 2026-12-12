@@ -12,9 +12,10 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G, its map to the j-line, the maps X_G → X_H
-  between modular curves, the Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and
-  the quotients of X_G by groups of automorphisms;
+- equations for the modular curve X_G, its holomorphic differentials in the coordinates of
+  these equations, its map to the j-line, the maps X_G → X_H between modular curves, the
+  Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and the quotients of X_G by groups
+  of automorphisms;
 
 - Heegner points on X_G, the groups J(𝔽_p), where J is the Jacobian of X_G, divisors
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
@@ -430,6 +431,67 @@ a_p is the trace of T_p on the cusp forms of weight two::
     sage: S = CuspForms(G, 2)
     sage: [(X.change_ring(GF(p)).count_points(1)[0], p + 1 - S.hecke_matrix(p).trace()) for p in (3, 5, 7, 11)]
     [(6, 6), (10, 10), (11, 11), (20, 20)]
+
+
+Holomorphic differentials
+-------------------------
+
+The holomorphic differentials on X_G are the forms f dq/q, where f is a cusp form of weight
+two. The method ``holomorphic_differentials`` writes them in the coordinates of the model.
+On a canonical model with coordinates x₀, …, x_{g-1}, the coordinate xᵢ belongs to the
+differential xᵢ x₀² d(x₁/x₀)/C, where C is a cubic form. It is computed from the Fourier
+expansions, and the formula is proved. On the plane quartic X_S₄(13), C is a multiple of
+∂F/∂z, as in the classical formula L dx/F_y::
+
+    sage: D = G.holomorphic_differentials('x,y,z')
+    sage: D.basis()
+    [(13*x^3/(-x*y^2 + 2*y^3 + 8*x^2*z - 14*x*y*z + 18*y^2*z + 9*x*z^2 + 15*y*z^2 + 12*z^3)) d(y/x),
+     (13*x^2*y/(-x*y^2 + 2*y^3 + 8*x^2*z - 14*x*y*z + 18*y^2*z + 9*x*z^2 + 15*y*z^2 + 12*z^3)) d(y/x),
+     (13*x^2*z/(-x*y^2 + 2*y^3 + 8*x^2*z - 14*x*y*z + 18*y^2*z + 9*x*z^2 + 15*y*z^2 + 12*z^3)) d(y/x)]
+    sage: F, = D.model().defining_polynomials()
+    sage: D.basis()[0].coefficient().denominator() == F.derivative(F.parent().gen(2))
+    True
+
+A differential is zero at the points where its linear form is zero. The differential that
+vanishes at the rational points (-1 : -1 : 1) and (0 : 1 : 0), and its Fourier expansion::
+
+    sage: w = D([1, 0, 1]); w.polynomial()
+    x + z
+    sage: w.q_expansion(40) == f[0] + f[2]
+    True
+
+On a hyperelliptic model y² + h(x)y = f(x) of genus g, the differentials are P(x) dx/(2y + h(x)),
+where P has degree less than g::
+
+    sage: GammaG(Gamma0(37)).holomorphic_differentials().basis()
+    [(1/(2*y + 1)) d(x), (x/(2*y + 1)) d(x)]
+
+The Hecke operators act on the differentials, and the decomposition gives the differentials
+of each newform. On X_D₁₀(11), the coordinate x₀ is the differential of the newform of
+analytic rank one. The differentials of the newforms of rank zero annihilate J(ℚ): their
+p-adic integrals vanish on J(ℚ). So they are the differentials for the method of Chabauty and
+Coleman::
+
+    sage: H = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+    sage: E = H.holomorphic_differentials()
+    sage: E.hecke_matrix(2).charpoly().factor()
+    (x - 2) * (x - 1) * x * (x + 1) * (x + 2)^2
+    sage: for V in E.decomposition():
+    ....:     newform = V.newform()
+    ....:     print(newform.level(), newform.analytic_rank(), [w.polynomial() for w in V.basis()])
+    121 0 [3*x0 - 2*x1 - 2*x3 - 3*x4 + x5]
+    121 1 [x0]
+    121 0 [x0 + 2*x2 - 3*x4 - x5]
+    121 0 [3*x0 + 4*x1 + 6*x2 - 8*x3 - 2*x5]
+    11 0 [x1 + x2 + x5, x0 - x1 + x2 + x5]
+
+The matrix ``cusp_forms`` of a map X_G → X_H gives the pullbacks of the differentials. The
+pullbacks of the differentials of X_sp⁺(11) to X_D₁₀(11) span the differential x₀ of the
+newform 121b and the differential x₀ - 2x₁ of the newform 11a::
+
+    sage: pi = H.map_to(Gamma_sp_plus(11))
+    sage: [E(w.vector() * pi.cusp_forms()).polynomial() for w in Gamma_sp_plus(11).holomorphic_differentials().basis()]
+    [x0 - x1, -x1]
 
 
 Heegner points
@@ -940,6 +1002,8 @@ modular symbols in Sage and with modular polynomials, and the numbers of points 
 quotients with the traces of Hecke operators on the invariant cusp forms. The degeneracy
 maps are compared with the Fourier expansions d f(dτ), with compositions of Atkin–Lehner
 involutions and natural maps, and with the dimensions of the old forms in Sage.
+The holomorphic differentials in the coordinates of the models are compared with the Fourier
+expansions of the cusp forms, and their decomposition with the coefficients of the newforms.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature. The images of divisors in the groups J(𝔽_p)/ℓJ(𝔽_p) are compared
 with the multiples of ℓ in these groups.
@@ -968,6 +1032,9 @@ Files
 
 ``j_map.py``
     the map from a modular curve to the j-line
+
+``differentials.py``
+    holomorphic differentials on modular curves, and the differentials of the newforms
 
 ``maps.py``
     maps between modular curves, Atkin–Lehner involutions, degeneracy maps and quotients

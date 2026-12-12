@@ -1569,6 +1569,64 @@ class GammaG_class(CongruenceSubgroupBase):
         from .j_map import JMap
         return JMap(self, names)
 
+    @cached_method
+    def holomorphic_differentials(self, names='x'):
+        r"""
+        Return the space of holomorphic differentials on the modular curve `X_G`.
+
+        The differentials are written in the coordinates of the model that is returned by
+        :meth:`canonical_model`, or by :meth:`hyperelliptic_model` if the curve is
+        hyperelliptic. The determinants of `G` must be all units, and the genus must be at
+        least two. See :mod:`modsym_gl2.differentials`.
+
+        INPUT:
+
+        - ``names`` -- string (default: ``'x'``); the names of the coordinates, if the curve
+          is not hyperelliptic
+
+        OUTPUT: a vector space over `\QQ`. Its basis belongs to the coordinates of the model,
+        and its decomposition under the Hecke operators gives the differentials of the
+        newforms.
+
+        EXAMPLES:
+
+        The modular curve `X_{\mathrm{ns}}(11)` has genus four. The differentials are `L x_0^2
+        d(x_1/x_0) / C`, where `L` is a linear form and `C` is a cubic form::
+
+            sage: from modsym_gl2.all import *
+            sage: D = Gamma_ns(11).holomorphic_differentials(); D
+            Space of holomorphic differentials on the modular curve of Congruence Subgroup Gamma_ns(11)
+            sage: w = D.basis()[0]; w
+            (11*x0^3/(4*x0^3 - 6*x0^2*x1 + 9*x0*x1^2 - 5*x1^3 + 12*x0^2*x2 - 12*x0*x1*x2 + 10*x1^2*x2 + 11*x0*x2^2 - 8*x1*x2^2 + 6*x2^3 + 6*x0*x1*x3 - 3*x0*x3^2 + 5*x1*x3^2)) d(x1/x0)
+            sage: w.polynomial(), w.variable()
+            (x0, x1/x0)
+
+        They are the cusp forms that belong to the coordinates::
+
+            sage: X, T = Gamma_ns(11).canonical_model(transformation=True)
+            sage: f = T * vector(CuspForms(Gamma_ns(11), 2).q_expansion_basis(20))
+            sage: [w.q_expansion(20) for w in D.basis()] == list(f)
+            True
+
+        The Jacobian is isogenous to a product of four elliptic curves::
+
+            sage: [(V.dimension(), V.newform().level()) for V in D.decomposition()]
+            [(1, 121), (1, 121), (1, 121), (1, 121)]
+
+        TESTS::
+
+            sage: Gamma_ns_plus(11).holomorphic_differentials()
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+            sage: GammaG(7, [[-1, 0, 0, -1]]).holomorphic_differentials()
+            Traceback (most recent call last):
+            ...
+            ValueError: the determinants of G must be all units modulo the level
+        """
+        from .differentials import HolomorphicDifferentials
+        return HolomorphicDifferentials(self, names)
+
     ###########################################################################
     # maps between modular curves
     ###########################################################################
