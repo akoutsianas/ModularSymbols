@@ -138,6 +138,7 @@ from sage.structure.sage_object import SageObject
 
 from .gl2zn import gl2_det, gl2_inv, gl2_mul
 from .modular_forms import CuspForms
+from .verbose import plural
 
 # The precisions in bits that are used for complex numbers.
 MIN_PRECISION = 50
@@ -725,6 +726,7 @@ class HeegnerPoints(SageObject):
             n = _number_of_terms(MIN_PRECISION + 32, h, sqrt(3) / 2)
             if self._memory(n) <= MAX_MEMORY:
                 prec = max(prec, n)
+            tm = verbose(f"computing the Fourier expansions at the cusp {k} to the precision {prec}", level=2)
             A = self._transformation * S._coefficient_matrix(prec, gamma)
             # leave out the powers of zeta that do not occur
             M = [m for m in range(phi)
@@ -732,6 +734,7 @@ class HeegnerPoints(SageObject):
             A = A.matrix_from_columns([i for i in range(A.ncols()) if i % phi in M])
             n = A.denominator()
             result = self._expansions[k] = ((n * A).change_ring(ZZ), n, M)
+            verbose(f"computed the Fourier expansions at the cusp {k}", tm, level=2)
         return result
 
     def _differentials(self, D, points, prec):
@@ -965,6 +968,7 @@ class HeegnerPoints(SageObject):
             sage: P.degree(), P.field().discriminant().factor()
             (10, -1 * 2^15 * 11^8)
         """
+        tm = verbose(f"computing a Heegner point of discriminant {D}", level=2)
         points = []
         for form, M in self._classes(D):
             s = self._action(M)
@@ -990,7 +994,9 @@ class HeegnerPoints(SageObject):
                 for j, y in zip(others, x):
                     P[j] = y
                 if self._is_on_curve(P):
+                    verbose(f"computed a Heegner point of discriminant {D} and degree {len(points)}", tm, level=2)
                     return ClosedPoint(self._curve, P, D, K)
+            verbose(f"{prec} bits of precision are not sufficient", level=2)
             prec *= 2
         raise ArithmeticError("the coordinates of the Heegner point could not be found")
 
@@ -1085,6 +1091,7 @@ class HeegnerPoints(SageObject):
         K = CyclotomicField(E.level())
         phi = len(E._units)
         automorphisms = [K.hom([K.gen()**d]) for d in E._units]
+        tm = verbose("computing the coordinates of the cusps", level=2)
         result = []
         for gamma, h in self._cusps()[0]:
             A = self._transformation * S._coefficient_matrix(3, gamma)
@@ -1104,6 +1111,7 @@ class HeegnerPoints(SageObject):
             else:
                 raise ArithmeticError("the coordinates of the cusps could not be found")
             result.append(ClosedPoint(self._curve, P[1], 0, P[0]))
+        verbose(f"computed the coordinates of the cusps: {plural(len(result), 'closed point')}", tm, level=2)
         return result
 
     def points(self, bound, max_degree=None, cusps=False):

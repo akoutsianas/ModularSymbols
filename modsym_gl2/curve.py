@@ -82,6 +82,7 @@ from sage.combinat.integer_vector import IntegerVectors
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
 from sage.misc.functional import cyclotomic_polynomial
+from sage.misc.verbose import verbose
 from sage.modules.free_module_element import vector
 from sage.quadratic_forms.qfsolve import qfsolve
 from sage.rings.finite_rings.finite_field_constructor import GF
@@ -92,6 +93,7 @@ from sage.schemes.hyperelliptic_curves.constructor import HyperellipticCurve
 from sage.schemes.projective.projective_space import ProjectiveSpace
 
 from .modular_forms import CuspForms
+from .verbose import plural, quiet
 
 # The largest prime number for which Sage uses the fastest linear algebra.
 PRIME = ZZ(2**23).previous_prime()
@@ -264,6 +266,7 @@ class PowerSeriesProducts:
         return matrix(ZZ, [self._unpack(f[e]) for e in self.monomials(d)])
 
 
+@quiet
 def integral_relations(A):
     r"""
     Return a basis of the integral linear relations between the rows of a matrix.
@@ -477,12 +480,14 @@ def _canonical_model(S, U, names='x', primes=()):
         ValueError: the curve is hyperelliptic
     """
     g = U.nrows()
+    tm = verbose(f"computing a canonical model of a curve of genus {g}")
     P = ProjectiveSpace(g - 1, QQ, names)
     R = P.coordinate_ring()
     T = U
     equations = _relations(S, 2, R, T)
     if len(equations) != binomial(g - 2, 2):
         # there are binomial(g - 1, 2) relations
+        verbose("the curve is hyperelliptic", tm)
         raise ValueError("the modular curve is hyperelliptic" if U.is_one() else
                          "the curve is hyperelliptic")
     d = 2
@@ -491,10 +496,12 @@ def _canonical_model(S, U, names='x', primes=()):
         equations = _relations(S, d, R, T)
     lattice = ZZ**g
     for p in primes:
+        verbose(f"looking for coordinates with smaller coefficients at {p}", level=2)
         lattice = lattice.intersection(_improved_lattice(S, equations, p))
     if lattice.index_in(ZZ**g) > 1:
+        verbose(f"changing the coordinates by a matrix of determinant {lattice.index_in(ZZ**g)}", level=2)
         T = lattice.basis_matrix()
-        T = (T * S._basis()[0]).LLL(transformation=True)[1] * T
+        T = quiet((T * S._basis()[0]).LLL)(transformation=True)[1] * T
         equations = _relations(S, d, R, T)
     if g == 3:
         f, A = _reduced_ternary_form(equations[0])
@@ -507,6 +514,7 @@ def _canonical_model(S, U, names='x', primes=()):
         rank = _rank(cubics)
         expected = binomial(g + 2, 3) - 5*(g - 1)
         if rank < expected:
+            verbose(f"the quadrics do not generate the ideal, {expected - rank} cubics are needed", level=2)
             for f in _relations(S, 3, R, T):
                 if _rank(cubics + [f]) > rank:
                     cubics.append(f)
@@ -514,6 +522,7 @@ def _canonical_model(S, U, names='x', primes=()):
                     rank += 1
                     if rank == expected:
                         break
+    verbose(f"computed a canonical model, defined by {plural(len(equations), 'equation')}", tm)
     return P.subscheme(equations), T.change_ring(QQ)
 
 
@@ -669,6 +678,7 @@ def _hyperelliptic_model(S, U):
     """
     # the genus of X_G, and of C
     genus, g = int(S.dimension()), U.nrows()
+    tm = verbose(f"computing a hyperelliptic model of a curve of genus {g}")
     # the rows of T are the cusp forms f_0, f_1, ...
     if g == 2:
         T = matrix(QQ, [[0, 1], [1, 0]]) * U
@@ -707,6 +717,7 @@ def _hyperelliptic_model(S, U):
     # The sign depends on the choice of y.
     if next(a for a in T.list() if a) < 0:
         T = -T
+    verbose("computed a hyperelliptic model", tm)
     return C, T
 
 
@@ -847,6 +858,7 @@ def _reduced_model(f):
     return R(P), R(Q), QQ(e) / (a*d - b*c)**g * M
 
 
+@quiet
 def _rational_coordinate(quadrics):
     r"""
     Return linear forms that belong to the powers of a coordinate on a rational
@@ -1054,6 +1066,7 @@ def _relations(S, d, R, T):
     return result
 
 
+@quiet
 def _improved_lattice(S, equations, p):
     r"""
     Return a lattice of cusp forms that gives better equations at the prime number

@@ -1325,6 +1325,20 @@ What you should know
   ℤ/10 × ℤ/10, but an element of order two is divisible by two in the groups J(𝔽_p) that
   are used.
 
+- Long computations print messages about their progress with the function ``verbose`` of
+  Sage. With ``set_verbose(1)`` they show their main steps, their results and their CPU
+  times in seconds, and with ``set_verbose(2)`` also details, for example each prime number
+  that is used. Sage itself prints messages from the level 1 on, for example two for each
+  echelon form. Where they would hide the others, they are printed only from the level 3
+  on. The option ``files='modsym_gl2'`` leaves out the messages of Sage's modules that are
+  written in Python, see ``verbose.py``::
+
+    sage: set_verbose(1, files='modsym_gl2')
+    sage: X = Gamma_ns_plus(13).canonical_model('x,y,z')
+    verbose 1 (...: curve.py, _canonical_model) computing a canonical model of a curve of genus 3
+    verbose 1 (...: curve.py, _canonical_model) computed a canonical model, defined by 1 equation (time = ...)
+    sage: set_verbose(0)
+
 - Some methods of Sage make no sense for a general group, for example
   ``new_submodule``. They raise an error.
 
@@ -1415,6 +1429,9 @@ Files
 
 ``sieve.py``
     the Mordell–Weil sieve
+
+``verbose.py``
+    messages about the progress of computations
 
 ``gl2zn.py``, ``coset_table.py``, ``manin_symbols.py``, ``boundary.py``, ``eisenstein.py``
     used by the other files

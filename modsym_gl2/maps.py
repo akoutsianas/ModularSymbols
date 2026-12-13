@@ -152,6 +152,7 @@ from sage.misc.cachefunc import cached_method
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
 from sage.misc.functional import cyclotomic_polynomial
+from sage.misc.verbose import verbose
 from sage.modular.local_comp.liftings import lift_matrix_to_sl2z
 from sage.modules.free_module_element import vector
 from sage.rings.finite_rings.finite_field_constructor import GF
@@ -166,6 +167,7 @@ from .gl2zn import gl2_det, gl2_mul
 from .heegner import ClosedPoint
 from .j_map import CanonicalCoordinates, MapFromModularCurve
 from .modular_forms import CuspForms
+from .verbose import plural, quiet
 
 
 class ModularCurveMap(MapFromModularCurve):
@@ -491,7 +493,7 @@ class ModularCurveMap(MapFromModularCurve):
         basis = C.basis(k)
         M = matrix(ZZ, [P._unpack(f) for _, f in basis])
         t = vector(ZZ, P._unpack(V))
-        columns = M.change_ring(GF(PRIME)).pivots()
+        columns = quiet(M.change_ring(GF(PRIME)).pivots)()
         if len(columns) != M.nrows():
             raise ArithmeticError("the precision is too small, this is a bug")
         x = M.matrix_from_columns(columns).change_ring(QQ).solve_left(
@@ -787,6 +789,7 @@ class ModularCurveMap(MapFromModularCurve):
             ...
             ValueError: the point is not on the modular curve
         """
+        tm = verbose(f"computing the inverse image of {Q}")
         D = Q.discriminant() if isinstance(Q, ClosedPoint) and self._preserves_j else None
         y = self._codomain_coordinates(Q)
         K = y[0].parent()
@@ -827,14 +830,16 @@ class ModularCurveMap(MapFromModularCurve):
         B = S.ideal([f for f, w in zip(X, self._weights) if w == 1])
         result = []
         for chart in self._charts(x):
+            verbose(f"solving the equations in the chart {chart}", level=2)
             I = S.ideal(equations + chart)
             if self._base_points():
-                I = I.saturation(B)[0]
+                I = quiet(I.saturation)(B)[0]
             for c in _closed_points(I):
                 L, c = _generated_field(c[:len(x)])
                 result.append(ClosedPoint(self._curve, c, D, L))
         result += [ClosedPoint(self._curve, P.coordinates(), D, P.field())
                    for P, image in self._base_points() if image == Q]
+        verbose(f"the inverse image of {Q} consists of {plural(len(result), 'closed point')}", tm)
         return sorted(result, key=lambda P: P.degree())
 
     def _charts(self, x):
@@ -1592,11 +1597,11 @@ def _invariant_cusp_forms(group, matrices):
     if not matrices:
         V = one
     else:
-        V = matrix.block([[A - one for A in matrices]], subdivide=False).left_kernel().basis_matrix()
+        V = quiet(matrix.block([[A - one for A in matrices]], subdivide=False).left_kernel)().basis_matrix()
     if not V.nrows():
         return matrix(ZZ, 0, g)
-    U = matrix(ZZ, [row.denominator() * row for row in (V * T).rows()]).saturation()
-    return (U * S._basis()[0]).LLL(transformation=True)[1] * U
+    U = quiet(matrix(ZZ, [row.denominator() * row for row in (V * T).rows()]).saturation)()
+    return quiet((U * S._basis()[0]).LLL)(transformation=True)[1] * U
 
 
 def _matrix_group(generators, n):
@@ -1813,6 +1818,7 @@ def _generated_field(coordinates):
     raise ArithmeticError("no primitive element was found")
 
 
+@quiet
 def _closed_points(I):
     r"""
     Return the closed points of the affine scheme of dimension zero that is defined by an ideal.

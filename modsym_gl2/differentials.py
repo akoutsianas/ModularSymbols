@@ -203,6 +203,8 @@ from sage.matrix.constructor import matrix
 from sage.matrix.special import identity_matrix
 from sage.misc.cachefunc import cached_method
 from sage.misc.latex import latex
+from sage.misc.timing import cputime
+from sage.misc.verbose import verbose
 from sage.modules.free_module import VectorSpace
 from sage.modules.free_module_element import vector
 from sage.rings.fast_arith import prime_range
@@ -223,6 +225,7 @@ from .heegner import ClosedPoint
 from .j_map import CanonicalCoordinates
 from .jacobian import closed_points
 from .modular_forms import CuspForms
+from .verbose import plural, quiet
 
 
 class HolomorphicDifferentials(SageObject):
@@ -609,6 +612,7 @@ class HolomorphicDifferentials(SageObject):
             [1, 2, 3]
         """
         A = self.ambient()
+        tm = verbose(f"decomposing the space of holomorphic differentials, of dimension {A._genus}")
         symbols = A._group._cuspidal_symbols().decomposition()
         spaces = [VectorSpace(QQ, A._genus)] * len(symbols)
         # The operators T_p with p up to the Hecke bound and the diamond operators separate
@@ -619,13 +623,16 @@ class HolomorphicDifferentials(SageObject):
             p = next(primes, None)
             if p is None:
                 raise RuntimeError("the Hecke operators do not separate the systems of eigenvalues")
+            verbose(f"using the Hecke operator T_{p}", level=2)
             H = A._hecke_matrix(p)
             for i, S in enumerate(symbols):
                 if spaces[i].dimension() > S.dimension():
                     P = S.hecke_polynomial(p).radical()
-                    spaces[i] = spaces[i].intersection(P(H).left_kernel())
-        return [HolomorphicDifferentialsSubspace(A, _integral_basis(V.basis_matrix()), S)
-                for V, S in zip(spaces, symbols)]
+                    spaces[i] = spaces[i].intersection(quiet(P(H).left_kernel)())
+        result = [HolomorphicDifferentialsSubspace(A, _integral_basis(V.basis_matrix()), S)
+                  for V, S in zip(spaces, symbols)]
+        verbose(f"the space of holomorphic differentials is the direct sum of {plural(len(result), 'subspace')}", tm)
+        return result
 
     def decomposition(self):
         r"""
@@ -759,8 +766,12 @@ class HolomorphicDifferentials(SageObject):
             sage: Gamma_ns_plus(13).holomorphic_differentials().rank_zero_subspace().dimension()
             0
         """
-        return self.span([w for V in self.decomposition() if V.newform().analytic_rank() == 0
-                          for w in V.basis()])
+        tm = verbose("computing the differentials of the newforms of analytic rank zero")
+        result = self.span([w for V in self.decomposition() if V.newform().analytic_rank() == 0
+                            for w in V.basis()])
+        verbose(f"the differentials of the newforms of analytic rank zero span a space of dimension "
+                f"{result.dimension()}", tm)
+        return result
 
     ###########################################################################
     # local expansions
@@ -1705,12 +1716,14 @@ class HolomorphicDifferentials(SageObject):
         if not B.nrows():
             raise ValueError("the space must not be zero")
         B = _integral_basis(B).change_ring(F)
+        tm = verbose(f"computing the orders of vanishing at the points modulo {p}")
         result = {}
         for _, P in closed_points(A._curve, g, p, 1):
             P, chart = A._local_data([F(x) for x in P])
             x = A._local_coordinates(P, chart, 2*g - 1)
             sections = [m(*x).truncate(2*g - 1) for m in monomials]
             result[tuple(P)] = min(sum(c * s for c, s in zip(row, sections)).valuation() for row in B)
+        verbose(f"computed the orders of vanishing at the {len(result)} points modulo {p}", tm)
         return result
 
     def chabauty_bounds(self, p):
@@ -2305,13 +2318,20 @@ class HolomorphicDifferentials(SageObject):
             known.setdefault(A.reduction(P, p), []).append(P)
         discs = A._points_mod_p(p)
         unknown = [P for P in discs if P not in known]
+        tm = verbose(f"bounding the numbers of rational points in the {len(discs)} residue discs modulo {p}, "
+                     f"{len(unknown)} of them without known points")
         excluded = []
         if sieve and unknown:
             excluded = A._group._mordell_weil_sieve().excluded_points(p, unknown)
         result = {}
+        tm_disc = cputime()
         for P in discs:
             Q = known.get(P, [])
             result[P] = (len(Q), 0 if P in excluded else self.disc_bound(Q[0] if Q else list(P), p, prec))
+            tm_disc = verbose(f"the residue disc of {P}: {plural(len(Q), 'known rational point')}, at most "
+                              f"{result[P][1]}", tm_disc, level=2)
+        verbose(f"the bound is the number of known points in {sum(k == n for k, n in result.values())} of the "
+                f"{len(discs)} residue discs modulo {p}", tm)
         return result
 
 
@@ -2934,6 +2954,7 @@ class HolomorphicDifferential(SageObject):
         return hash((self._parent, self._vector))
 
 
+@quiet
 def _integral_basis(B):
     r"""
     Return a reduced basis of the integral vectors in the space that is spanned by the rows of

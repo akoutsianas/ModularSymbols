@@ -45,8 +45,27 @@ from sage.structure.richcmp import op_EQ, op_NE, rich_to_bool, richcmp, richcmp_
 from sage.structure.sequence import Sequence
 
 from .eigensystem import HeckeEigensystem
+from .verbose import plural, quiet
+
+# the names of the parts of a space, which are used in messages
+_PART_NAMES = {'cuspidal': 'cuspidal ', 'eisenstein': 'Eisenstein ', 'all': ''}
 
 
+def _operator_name(operator):
+    r"""
+    Return the name of a Hecke operator or a diamond operator, as used in messages.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.space import _operator_name
+        sage: _operator_name(('T', 3)), _operator_name(('<>', 2))
+        ('T_3', '<2>')
+    """
+    name, n = operator
+    return f"T_{n}" if name == 'T' else f"<{n}>"
+
+
+@quiet
 def _primary_parts(A, V, **kwds):
     r"""
     Decompose a vector space under the action of a matrix.
@@ -409,6 +428,7 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
             ambient_part = M.eisenstein_submodule()
         else:
             ambient_part = M
+        tm = verbose(f"decomposing a space of {_PART_NAMES[part]}modular symbols of dimension {self.rank()}")
         cuts = self._hecke_cuts(ambient_part)
         if cuts is None:
             # isotypic subspaces of the ambient space are not necessarily
@@ -430,6 +450,7 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
                 continue
             A._eigensystem = E
             result.append(A)
+        verbose(f"found {plural(len(result), 'isotypic subspace')}, of dimensions {[A.rank() for A in result]}", tm)
         return result
 
     def _hecke_cuts(self, other):
@@ -537,7 +558,7 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
         for operator in operators[:10]:
             if all(is_isotypic(W, f) for W, _, _, f in pieces):
                 break
-            verbose(f"decomposing {self} with {operator}")
+            verbose(f"decomposing with {_operator_name(operator)}", level=2)
             theta1 = ((F.one(), operator),)
             A = M._hecke_operator_matrix(operator)
             new = []
@@ -565,7 +586,8 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
         for operator in operators:
             if not todo:
                 break
-            verbose(f"testing subspaces of dimension {[W.rank() for W, _ in todo]} with {operator}")
+            verbose(f"testing subspaces of dimensions {[W.rank() for W, _ in todo]} with "
+                    f"{_operator_name(operator)}", level=2)
             # compute the rows of the matrix that are needed for all subspaces
             rows = sorted({j for _, E in todo for j in E._all_eigenvectors[1]})
             A = M._hecke_operator_rows(operator, rows)

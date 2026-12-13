@@ -113,6 +113,7 @@ from sage.structure.sage_object import SageObject
 
 from .jacobian import JacobianModP, frobenius_polynomial, jacobian_order, left_kernel
 from .mordell_weil import PrimaryPart
+from .verbose import quiet
 
 # The prime numbers p for the bound of the order are less than this number.
 MAX_P = 200
@@ -254,6 +255,7 @@ class TorsionSubgroup(SageObject):
             sage: M.cuspidal_submodule().free_module() + M.eisenstein_submodule().free_module() == M.free_module()
             True
         """
+        tm = verbose("computing the classes of the cuspidal divisors", level=2)
         M = self._group.modular_symbols(sign=0)
         S = M.cuspidal_submodule().free_module().basis_matrix()
         E = M.eisenstein_submodule().free_module().basis_matrix()
@@ -263,13 +265,14 @@ class TorsionSubgroup(SageObject):
         # a basis of H_1(X_G, cusps, ZZ), and its elements whose coordinates for E are zero
         L = span(M.manin_gens_to_basis().rows(), ZZ).basis_matrix()
         A = (L * B).matrix_from_columns(range(n, B.ncols()))
-        K = (A * A.denominator()).change_ring(ZZ).left_kernel().basis_matrix()
+        K = quiet((A * A.denominator()).change_ring(ZZ).left_kernel)().basis_matrix()
         # the coordinates of the basis K*L of H_1(X_G, ZZ) with respect to the basis of S
         H = (K * L * B).matrix_from_columns(range(n))
         rows = []
         for orbit in self._cusp_orbits():
             v = sum(M([infinity, Cusp(r, s)]).element() for r, s in orbit)
             rows.append((v * B).list()[:n])
+        verbose("computed the classes of the cuspidal divisors", tm, level=2)
         return matrix(rows) * H.inverse()
 
     @cached_method
@@ -293,24 +296,8 @@ class TorsionSubgroup(SageObject):
             raise ArithmeticError("the degrees of the cusps are wrong, this is a bug")
         if len(points) == 1:
             return []
-        # a basis of the divisors of degree zero, and their classes
-        L = matrix(ZZ, [degrees]).right_kernel().basis_matrix().LLL()
-        Y = L * self._cuspidal_classes()
-        # the relations: the vectors a such that a*Y is integral
-        m, n = Y.dimensions()
-        d = Y.denominator()
-        A = (d * Y).change_ring(ZZ).stack(d * matrix.identity(ZZ, n))
-        R = A.left_kernel().basis_matrix().matrix_from_columns(range(m))
-        D, _, V = R.smith_form()
-        V = (V.inverse() * L).change_ring(ZZ)
-        # make the coefficients of the generators small
-        R = (R * L).LLL()
-        result = []
-        for i in range(m):
-            if D[i, i] != 1:
-                v = V.row(i)
-                v -= R.solve_left(v).apply_map(round).change_ring(ZZ) * R
-                result.append((D[i, i], FormalSum([(c, P) for c, P in zip(v, points) if c])))
+        result = _class_group(degrees, self._cuspidal_classes(), points)
+        verbose(f"the rational cuspidal divisor class group is {_group_name(result)}")
         return result
 
     ###########################################################################
@@ -334,7 +321,10 @@ class TorsionSubgroup(SageObject):
             [(2, 11), (3, 11), (5, 44)]
         """
         N = self._group.level()
-        return {p: jacobian_order(self._group, p) for p in prime_range(MAX_P) if N % p}
+        tm = verbose(f"computing the orders of the groups J(F_p) for p < {MAX_P}", level=2)
+        result = {p: jacobian_order(self._group, p) for p in prime_range(MAX_P) if N % p}
+        verbose(f"computed the orders of the groups J(F_p) for p < {MAX_P}", tm, level=2)
+        return result
 
     @cached_method
     def multiple_of_order(self):
@@ -358,6 +348,7 @@ class TorsionSubgroup(SageObject):
         result = gcd([n for p, n in orders.items() if p > 2])
         if 2 in orders:
             result = gcd(result, orders[2] << result.valuation(2))
+        verbose(f"the order of the torsion subgroup of J(Q) divides {result}")
         return result
 
     @cached_method
@@ -406,7 +397,7 @@ class TorsionSubgroup(SageObject):
             try:
                 self._jacobians[p] = JacobianModP(self._group, p)
             except ValueError as error:
-                verbose(f"the group J(F_{p}) is not used: {error}")
+                verbose(f"the group J(F_{p}) is not used: {error}", level=2)
                 self._jacobians[p] = None
         return self._jacobians[p]
 
@@ -436,7 +427,7 @@ class TorsionSubgroup(SageObject):
         """
         order = ell**self._orders()[p].valuation(ell)
         if order > MAX_ORDER:
-            verbose(f"the group J(F_{p}) is not used: its {ell}-primary part has order {order}")
+            verbose(f"the group J(F_{p}) is not used: its {ell}-primary part has order {order}", level=2)
             return None
         J = self._jacobian(p)
         if J is None:
@@ -447,7 +438,7 @@ class TorsionSubgroup(SageObject):
             for _, D in cuspidal:
                 A.append_element(A.divisor_class(D))
         except ValueError as error:
-            verbose(f"the group J(F_{p}) is not used: {error}")
+            verbose(f"the group J(F_{p}) is not used: {error}", level=2)
             return None
         # the reduction is injective on the cuspidal subgroup
         invariants = [n.p_primary_part(ell) for n, _ in cuspidal]
@@ -457,7 +448,7 @@ class TorsionSubgroup(SageObject):
         try:
             A.complete(order)
         except ValueError as error:
-            verbose(f"the group J(F_{p}) is not used: {error}")
+            verbose(f"the group J(F_{p}) is not used: {error}", level=2)
             return None
         # the images of the cuspidal divisors in A_p/ell*A_p
         Y = A.quotient_matrix(r)
@@ -511,6 +502,7 @@ class TorsionSubgroup(SageObject):
             sage: T._is_cuspidal(2)
             False
         """
+        tm = verbose(f"proving that the {ell}-primary part of the torsion subgroup of J(Q) is cuspidal")
         r = len([n for n, _ in self.rational_cuspidal_divisor_class_group() if n % ell == 0])
         primes = self._primes(ell)
         # an upper bound for the logarithm of the order of J(QQ)[ell]
@@ -523,6 +515,7 @@ class TorsionSubgroup(SageObject):
         # the elements of the cuspidal subgroup modulo ell that may be divisible by ell
         kernel = VectorSpace(GF(ell), r)
         if rank == 0:
+            verbose(f"J(Q) has no elements of order {ell}", tm)
             return True
         used = 0
         for _, p in primes:
@@ -535,9 +528,11 @@ class TorsionSubgroup(SageObject):
             s, K = result
             rank = min(rank, s)
             kernel = kernel.intersection(K)
-            verbose(f"ell = {ell}, p = {p}: {s} invariants, the kernel has dimension {K.dimension()}")
+            verbose(f"ell = {ell}, p = {p}: {s} invariants, the kernel has dimension {K.dimension()}", level=2)
             if rank == r and kernel.dimension() == 0:
+                verbose(f"proved that the {ell}-primary part of the torsion subgroup is cuspidal", tm)
                 return True
+        verbose(f"it is not proved that the {ell}-primary part of the torsion subgroup is cuspidal", tm)
         return False
 
     def _is_determined(self, ell):
@@ -579,6 +574,7 @@ class TorsionSubgroup(SageObject):
             sage: TorsionSubgroup(GammaG(Gamma0(23))).gens()
             [(11, (1 : 0 : 0) - (1 : -1 : 0))]
         """
+        tm = verbose("computing the torsion subgroup of J(Q)")
         C = self.rational_cuspidal_divisor_class_group()
         order = prod(n for n, _ in C)
         bound = self.multiple_of_order()
@@ -589,6 +585,7 @@ class TorsionSubgroup(SageObject):
                 raise RuntimeError("the torsion subgroup could not be determined; it contains the subgroup of "
                                    f"cuspidal divisors, which is isomorphic to {_group_name(C)}, and its order "
                                    f"divides {bound}")
+        verbose(f"the torsion subgroup of J(Q) is {_group_name(C)}", tm)
         return C
 
 
@@ -657,6 +654,56 @@ def two_torsion_rank(curve):
     if not count.is_power_of(2):
         raise ArithmeticError("the number of quadratic fields is wrong, this is a bug")
     return ZZ(len(degrees) - 1 + count.exact_log(2))
+
+
+@quiet
+def _class_group(degrees, classes, points):
+    r"""
+    Return the group of the divisors of degree zero that are supported on some closed
+    points, modulo the principal divisors.
+
+    INPUT:
+
+    - ``degrees`` -- the degrees of the closed points
+
+    - ``classes`` -- a rational matrix; the rows contain the classes of the divisors
+      `P - d\infty` in `H_1(X_G, \QQ)/H_1(X_G, \ZZ)`, as in
+      :meth:`TorsionSubgroup._cuspidal_classes`
+
+    - ``points`` -- the closed points
+
+    OUTPUT: a list of pairs `(n, D)`, where `D` is a divisor whose class has order `n > 1`;
+    the group is the direct sum of the cyclic groups that are generated by the classes
+
+    EXAMPLES:
+
+    The class of the divisor `(\infty) - (0)` on `X_0(23)` has order `11`::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.torsion import TorsionSubgroup, _class_group
+        sage: T = TorsionSubgroup(GammaG(Gamma0(23)))
+        sage: _class_group([1, 1], T._cuspidal_classes(), ['oo', '0'])
+        [(11, oo - 0)]
+    """
+    # a basis of the divisors of degree zero, and their classes
+    L = matrix(ZZ, [degrees]).right_kernel().basis_matrix().LLL()
+    Y = L * classes
+    # the relations: the vectors a such that a*Y is integral
+    m, n = Y.dimensions()
+    d = Y.denominator()
+    A = (d * Y).change_ring(ZZ).stack(d * matrix.identity(ZZ, n))
+    R = A.left_kernel().basis_matrix().matrix_from_columns(range(m))
+    D, _, V = R.smith_form()
+    V = (V.inverse() * L).change_ring(ZZ)
+    # make the coefficients of the generators small
+    R = (R * L).LLL()
+    result = []
+    for i in range(m):
+        if D[i, i] != 1:
+            v = V.row(i)
+            v -= R.solve_left(v).apply_map(round).change_ring(ZZ) * R
+            result.append((D[i, i], FormalSum([(c, P) for c, P in zip(v, points) if c])))
+    return result
 
 
 def _group_name(invariants):

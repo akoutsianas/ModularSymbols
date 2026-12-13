@@ -66,6 +66,7 @@ from sage.arith.misc import crt, euler_phi, primitive_root
 from sage.combinat.subset import powerset
 from sage.misc.cachefunc import cached_method
 from sage.misc.misc_c import prod
+from sage.misc.verbose import verbose
 from sage.modular.arithgroup.congroup_generic import CongruenceSubgroupBase
 from sage.modular.arithgroup.congroup_sl2z import SL2Z
 from sage.modular.cusps import Cusp
@@ -77,6 +78,7 @@ from sage.sets.primes import Primes
 
 from .coset_table import CosetTable
 from .gl2zn import entries_2x2, gl2_det, gl2_inv, gl2_mul, gl2_one, gl2_tuple
+from .verbose import plural
 
 
 def GammaG(N, gens=None, name=None, lmfdb=False):
@@ -1723,7 +1725,10 @@ class GammaG_class(CongruenceSubgroupBase):
             True
         """
         from .maps import ModularCurveMap
-        return ModularCurveMap(self, H, c, names)
+        tm = verbose(f"computing the map to the modular curve of {H}")
+        result = ModularCurveMap(self, H, c, names)
+        verbose(f"computed the map to the modular curve of {H}", tm)
+        return result
 
     def degeneracy_map(self, H, d, c=None, names='x'):
         r"""
@@ -1858,7 +1863,10 @@ class GammaG_class(CongruenceSubgroupBase):
             True
         """
         from .maps import DegeneracyMap
-        return DegeneracyMap(self, H, d, c, names)
+        tm = verbose(f"computing the degeneracy map for d = {d} to the modular curve of {H}")
+        result = DegeneracyMap(self, H, d, c, names)
+        verbose(f"computed the degeneracy map for d = {d} to the modular curve of {H}", tm)
+        return result
 
     def atkin_lehner_involution(self, Q, names='x'):
         r"""
@@ -1928,7 +1936,10 @@ class GammaG_class(CongruenceSubgroupBase):
             True
         """
         from .maps import AtkinLehnerInvolution
-        return AtkinLehnerInvolution(self, Q, names)
+        tm = verbose(f"computing the Atkin-Lehner involution w_{Q}")
+        result = AtkinLehnerInvolution(self, Q, names)
+        verbose(f"computed the Atkin-Lehner involution w_{Q}", tm)
+        return result
 
     def quotient_map(self, automorphisms, names='x'):
         r"""
@@ -2034,7 +2045,11 @@ class GammaG_class(CongruenceSubgroupBase):
             True
         """
         from .maps import QuotientMap
-        return QuotientMap(self, automorphisms, names)
+        tm = verbose("computing the quotient by a group of automorphisms with "
+                     f"{plural(len(automorphisms), 'generator')}")
+        result = QuotientMap(self, automorphisms, names)
+        verbose(f"computed the quotient, of genus {result.cusp_forms().nrows()}", tm)
+        return result
 
     def conjugators(self, H):
         r"""

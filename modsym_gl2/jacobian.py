@@ -80,12 +80,15 @@ from sage.arith.misc import GCD as gcd
 from sage.matrix.constructor import matrix
 from sage.matrix.special import block_matrix
 from sage.misc.cachefunc import cached_method
+from sage.misc.verbose import verbose
 from sage.modules.free_module_element import vector
 from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.integer_ring import ZZ
 from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.power_series_ring import PowerSeriesRing
 from sage.structure.sage_object import SageObject
+
+from .verbose import quiet
 
 # The number of random linear combinations of the coordinates that are tried for the
 # reduction of a closed point.
@@ -137,6 +140,7 @@ class JacobianModP(SageObject):
         p = ZZ(p)
         if p == 2 or not p.is_prime() or p.divides(group.level()):
             raise ValueError(f"{p} must be an odd prime number that does not divide the level {group.level()}")
+        tm = verbose(f"preparing the arithmetic in J(F_{p})", level=2)
         self._group = group
         self._p = p
         self._field = F = GF(p)
@@ -179,6 +183,7 @@ class JacobianModP(SageObject):
         # this raises an error if the canonical model is hyperelliptic modulo p
         for n in range(1, 3*self._e + 1):
             self._sections(n)
+        verbose(f"prepared the arithmetic in J(F_{p})", tm, level=2)
 
     def _repr_(self):
         r"""
@@ -349,6 +354,7 @@ class JacobianModP(SageObject):
                 return x
         return None
 
+    @quiet
     def _point_from_coordinates(self, c):
         r"""
         Return a point with coordinates in `\GF{p}[[t]]`, whose value at `t = 0` is the
@@ -619,6 +625,7 @@ class JacobianModP(SageObject):
         C = block_matrix(F, [[v] for v in rows], subdivide=False)
         return B.stack(C * multiplication(y))
 
+    @quiet
     def _sections(self, n):
         r"""
         Return a basis of the sections of `nK`.
@@ -696,6 +703,7 @@ class JacobianModP(SageObject):
                 break
         return self._echelon_form(K * B, self._dimension)
 
+    @quiet
     def _echelon_form(self, A, dimension):
         r"""
         Return a matrix in echelon form that has the same row space.
@@ -728,6 +736,7 @@ class JacobianModP(SageObject):
     # arithmetic
     ###########################################################################
 
+    @quiet
     def _flip(self, V):
         r"""
         Return the element of `J(\GF{p})` that belongs to the space of sections of a
@@ -773,8 +782,9 @@ class JacobianModP(SageObject):
             True
         """
         # E is the divisor of a section of e*K
-        return self._flip(self._sections(self._e).echelon_form())
+        return self._flip(self._echelon_form(self._sections(self._e), self._dimension))
 
+    @quiet
     def add_flip(self, x, y):
         r"""
         Return the negative of the sum of two elements.
@@ -970,6 +980,7 @@ class JacobianModP(SageObject):
         self._classes[P] = result
         return result
 
+    @quiet
     def _divisor_class(self, f, coordinates):
         r"""
         Return the class of a divisor over `\GF{p}`.
@@ -1130,6 +1141,7 @@ def closed_points(curve, genus, p, degree):
          [0, 1, 0],
          [0, 0, 1]]
     """
+    verbose(f"enumerating the closed points of degree {degree} modulo {p}", level=2)
     F, g = GF(p), genus
     R = PolynomialRing(F, 'x')
     t = R.gen()
@@ -1168,7 +1180,7 @@ def closed_points(curve, genus, p, degree):
     fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, g)]
     seen = set()
     for fiber in fibers:
-        for P in S.ideal(equations + fiber).variety(K):
+        for P in _variety(S.ideal(equations + fiber), K):
             c = tuple(P[y] for y in x)
             if degree == 1:
                 yield t, [R(a) for a in c]
@@ -1177,6 +1189,25 @@ def closed_points(curve, genus, p, degree):
                 yield modulus, [R(a.polynomial().list()) for a in c]
 
 
+@quiet
+def _variety(ideal, K):
+    r"""
+    Return the points of the variety of an ideal with coordinates in a finite field.
+
+    Sage prints the messages of Singular from the verbosity level `1` on. Here they are
+    printed only from the level `3` on, see :func:`~modsym_gl2.verbose.quiet`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.jacobian import _variety
+        sage: R.<x, y> = GF(5)[]
+        sage: sorted((P[x], P[y]) for P in _variety(R.ideal([x^2 - y, y - 1]), GF(5)))
+        [(1, 1), (4, 1)]
+    """
+    return ideal.variety(K)
+
+
+@quiet
 def left_kernel(A):
     r"""
     Return a matrix whose rows are a basis of the left kernel of a matrix.

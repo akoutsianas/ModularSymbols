@@ -112,6 +112,7 @@ from sage.arith.misc import sigma
 from sage.matrix.constructor import matrix
 from sage.matrix.special import block_matrix
 from sage.misc.cachefunc import cached_method
+from sage.misc.verbose import verbose
 from sage.modules.free_module_element import vector
 from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.finite_rings.integer_mod_ring import Zmod
@@ -127,6 +128,7 @@ from sage.structure.sage_object import SageObject
 from .curve import PRIME, PowerSeriesProducts, _integral_basis
 from .heegner import ClosedPoint
 from .modular_forms import CuspForms
+from .verbose import quiet
 
 # The degrees of the polynomials are chosen such that the vector space of the possible
 # denominators has at least this dimension.
@@ -363,6 +365,7 @@ class JMap(MapFromModularCurve):
         """
         R = self._set_domain(group, names)
         g = self._genus
+        tm = verbose("computing the j-map")
         # the degree of the divisor of a polynomial of degree one, and the degree of the
         # polynomials that belong to differentials
         degree, weight = (2, g - 1) if self._hyperelliptic else (2*g - 2, 1)
@@ -383,8 +386,13 @@ class JMap(MapFromModularCurve):
         # e - k + n.
         prec = max(e[k] - k + e[k]*degree + poles[k] + 1 for k in poles)
         coordinates = HyperellipticCoordinates if self._hyperelliptic else CanonicalCoordinates
+        verbose(f"computing the Fourier expansions of the coordinates to the precision {prec}", level=2)
         coordinates = coordinates(group, prec)
-        self._quotients = [coordinates.eisenstein_quotient(R, k, d[k], e[k]) for k in poles]
+        self._quotients = []
+        for k in poles:
+            verbose(f"writing E_{2*k} as a quotient of polynomials of degrees {e[k]} and {d[k]}", level=2)
+            self._quotients.append(coordinates.eisenstein_quotient(R, k, d[k], e[k]))
+        verbose("computed the j-map", tm)
 
     def _repr_(self):
         r"""
@@ -850,7 +858,7 @@ class CanonicalCoordinates(Coordinates):
                     others[e] = P._multiply(f, h)
         products = multiples + list(others.items())
         M = matrix(ZZ, [P._unpack(f) for _, f in products]).change_ring(GF(PRIME))
-        return multiples, [products[i] for i in M.pivot_rows() if i >= len(multiples)]
+        return multiples, [products[i] for i in quiet(M.pivot_rows)() if i >= len(multiples)]
 
 
 class HyperellipticCoordinates(Coordinates):
@@ -999,6 +1007,7 @@ class HyperellipticCoordinates(Coordinates):
         return result
 
 
+@quiet
 def short_relations(A):
     r"""
     Return short integral vectors `v` such that `vA = 0`.

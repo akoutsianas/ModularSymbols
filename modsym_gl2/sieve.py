@@ -88,6 +88,7 @@ from itertools import product
 from sage.arith.misc import GCD as gcd
 from sage.matrix.special import identity_matrix
 from sage.misc.cachefunc import cached_method
+from sage.misc.misc_c import prod
 from sage.misc.verbose import verbose
 from sage.modules.free_module_element import vector
 from sage.rings.fast_arith import prime_range
@@ -97,6 +98,7 @@ from sage.structure.sage_object import SageObject
 
 from .heegner import ClosedPoint
 from .mordell_weil import PrimaryPart
+from .verbose import plural
 
 # The prime numbers q that are used by default are less than this number.
 SIEVE_BOUND = 50
@@ -174,6 +176,7 @@ class MordellWeilSieve(SageObject):
             D = group.holomorphic_differentials()
             base = ClosedPoint(H._curve, D._local_data(D._coordinates(base))[0], None)
         self._base = base
+        verbose(f"the base point is {base}", level=2)
         self._data = {}
 
     def _repr_(self):
@@ -252,6 +255,7 @@ class MordellWeilSieve(SageObject):
             result = None
             J = self._jacobian(q)
             if J is not None:
+                tm = verbose(f"computing the images of the generators and of the points in J(F_{q})", level=2)
                 try:
                     # the model must have good reduction at q
                     self._group.holomorphic_differentials()._check_prime(q)
@@ -265,8 +269,10 @@ class MordellWeilSieve(SageObject):
                         y = J._divisor_class(f, x)
                         points[self._normalize([c[0] for c in x], F)] = J.add(J.multiple(d, y), base)
                     result = (J, generators, points)
+                    verbose(f"computed the images of {plural(len(generators), 'generator')} and of "
+                            f"{plural(len(points), 'point')} in J(F_{q})", tm, level=2)
                 except ValueError as error:
-                    verbose(f"the group J(F_{q}) is not used: {error}")
+                    verbose(f"the group J(F_{q}) is not used: {error}", level=2)
             self._data[q] = result
         return self._data[q]
 
@@ -304,18 +310,21 @@ class MordellWeilSieve(SageObject):
         if data is None:
             return None
         _, generators, points = data
+        tm = verbose(f"computing the {ell}-primary part of J(F_{q}), which has order {k}", level=2)
         A = PrimaryPart(J, ell, PRIMARY_ORDER)
         try:
             A.complete(k)
         except ValueError as error:
-            verbose(f"the {ell}-primary part of J(F_{q}) is not used: {error}")
+            verbose(f"the {ell}-primary part of J(F_{q}) is not used: {error}", level=2)
             return None
 
         def logarithm(y):
             return vector(ZZ, A._elements[J.multiple(n // k, y)])
 
-        return (A.relation_matrix(), [logarithm(y) for y in generators],
-                {P: logarithm(y) for P, y in points.items()})
+        result = (A.relation_matrix(), [logarithm(y) for y in generators],
+                  {P: logarithm(y) for P, y in points.items()})
+        verbose(f"computed the discrete logarithms in the {ell}-primary part of J(F_{q})", tm, level=2)
+        return result
 
     @cached_method
     def _quotient(self, q, ell, e):
@@ -480,12 +489,14 @@ class MordellWeilSieve(SageObject):
         normalized = [self._normalize(P, GF(p)) for P in points]
         _, exponents, candidates = self._sieve({p: normalized}, N, primes)
         if not candidates:
+            verbose(f"the sieve excludes all {plural(len(points), 'residue disc')} modulo {p}")
             return list(points)
         result = []
         for P, Q in zip(points, normalized):
             test = self._test(p, exponents, {Q})
             if test is not None and not any(test(h) for h in candidates):
                 result.append(P)
+        verbose(f"the sieve excludes {len(result)} of {plural(len(points), 'residue disc')} modulo {p}")
         return result
 
     def _sieve(self, conditions, N, primes):
@@ -558,11 +569,17 @@ class MordellWeilSieve(SageObject):
                     for ell in ells if exponents[ell] >= k]
         r, s = len(self._divisors), len(self._torsion)
         orders = [ZZ(0)] * r + [n for n, _ in self._torsion]
+        tm = verbose(f"sieving with the prime numbers q in {primes}, modulo divisors of "
+                     f"{ZZ(prod(ell**e for ell, e in exponents.items())).factor()}")
         candidates = [(0,) * (r + s)]
         M = ZZ(1)
         current = {}
+        skipped = set()
         for ell in sequence:
             if not self._is_saturated(ell):
+                if ell not in skipped:
+                    skipped.add(ell)
+                    verbose(f"{ell} is not used, because it is not proved that it does not divide the index")
                 continue
             current[ell] = current.get(ell, 0) + 1
             old = [gcd(n, M) for n in orders]
@@ -576,8 +593,9 @@ class MordellWeilSieve(SageObject):
                 test = self._test(q, current, conditions.get(q))
                 if test is not None:
                     candidates = [h for h in candidates if test(h)]
+                    verbose(f"modulo {M * ell}, with q = {q}: {plural(len(candidates), 'candidate')}", level=2)
             M *= ell
-            verbose(f"modulo {M}: {len(candidates)} candidates")
+            tm = verbose(f"modulo {M}: {plural(len(candidates), 'candidate')}", tm)
             if not candidates:
                 break
         return M, current, candidates

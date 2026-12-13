@@ -69,6 +69,8 @@ from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.rational_field import QQ
 from sage.rings.real_mpfr import RealField
 
+from .verbose import quiet
+
 # The precision in bits for the values of L-functions.
 PRECISION = 128
 
@@ -203,6 +205,7 @@ def analytic_rank(f, embedding=0):
         ...
         ValueError: the functional equation is not satisfied
     """
+    tm = verbose(f"computing the analytic rank of a newform of level {f.level()}", level=2)
     real = f.character().is_trivial()
     for i in range(1, 8):
         # If the degree of the field of coefficients is large, then many bits can get
@@ -222,7 +225,10 @@ def analytic_rank(f, embedding=0):
         # find it).
         L = pari.lfuncreate([coefficients, 0 if real else 1, [0, 1], f.weight(), f.level(), 0])
         if L.lfuncheckfeq(precision=PRECISION) < -PRECISION // 2:
-            return ZZ(L.lfunorderzero(precision=PRECISION))
+            result = ZZ(L.lfunorderzero(precision=PRECISION))
+            verbose(f"the analytic rank of a newform of level {f.level()} is {result}", tm, level=2)
+            return result
+        verbose(f"the functional equation is not satisfied with {precision} bits of precision", level=2)
     raise ValueError("the functional equation is not satisfied")
 
 
@@ -379,13 +385,16 @@ def newform_of_eigensystem(E, names='a', proof=True):
         group = Gamma0(L) if primitive.is_trivial() else primitive.extend(L)
         if dimension_new_cusp_forms(group, k) < g.degree():
             continue
-        verbose(f"looking for newforms of level {L}")
+        tm = verbose(f"looking for newforms of level {L}", level=2)
         A = _component(E, g, group, primes)
         if A is not None:
+            verbose(f"found a newform of level {L}", tm, level=2)
             return Newform_gammaG(CuspForms(group, k), A, names, check=False)
+        verbose(f"there is no newform of level {L} with these eigenvalues", tm, level=2)
     raise RuntimeError("the newform could not be found")
 
 
+@quiet
 def _component(E, g, group, primes):
     r"""
     Return the space of modular symbols with given Hecke eigenvalues.
@@ -461,11 +470,11 @@ def _component(E, g, group, primes):
     left = X.hecke_images(i, primes) * D
     right = matrix(F, [[polynomial(p)[j] for j in range(E.degree())] for p in primes]) * matrix(F, rows)
     if left != right:
-        verbose("the eigenvalues are not equal")
         return None
     return C
 
 
+@quiet
 def _kernel_on(A, V, g):
     r"""
     Return the kernel of `g(A)` on a vector space.

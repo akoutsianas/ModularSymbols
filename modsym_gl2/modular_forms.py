@@ -61,6 +61,7 @@ from sage.matrix.constructor import matrix
 from sage.matrix.special import block_matrix
 from sage.misc.cachefunc import cached_method
 from sage.misc.functional import cyclotomic_polynomial
+from sage.misc.verbose import verbose
 from sage.modular.modform import constructor as sage_modform
 from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.integer_ring import ZZ
@@ -73,6 +74,7 @@ from sage.structure.sage_object import SageObject
 from .eisenstein import MAX_PRIME, EisensteinTraces, _EisensteinTable
 from .gl2zn import entries_2x2, gl2_inv
 from .group import GammaG_class
+from .verbose import quiet
 
 _cache = WeakValueDictionary()
 
@@ -267,6 +269,19 @@ class ModularFormsSpace_gammaG(SageObject):
             True
         """
         return hash(self.__reduce__()[1])
+
+    def _name(self):
+        r"""
+        Return the name of this space, as used in messages.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: CuspForms(G, 2)._name(), ModularForms(G, 4)._name()
+            ('space of cusp forms of weight 2', 'space of modular forms of weight 4')
+        """
+        return f"space of {'cusp' if self._cuspidal else 'modular'} forms of weight {self._weight}"
 
     def group(self):
         r"""
@@ -701,6 +716,7 @@ class ModularFormsSpace_gammaG(SageObject):
         """
         dim = self.dimension()
         prec = self.sturm_bound() + 1
+        tm = verbose(f"computing a basis of the {self._name()}, of dimension {dim}", level=2)
         E = self._eisenstein()
         phi = len(E._units)
         A = self._trace_matrix(prec)
@@ -714,7 +730,7 @@ class ModularFormsSpace_gammaG(SageObject):
                 _, x, y = ZZ(r).xgcd(s)
                 constants.append(self._trace_matrix(1, (r, -y, s, x)))
             C = block_matrix(ZZ, 1, len(constants), constants, subdivide=False)
-            B = C.left_kernel_matrix() * A
+            B = quiet(C.left_kernel_matrix)() * A
         B = _reduced_lattice_basis(B)
         n = len(self._base_ring_basis())
         if B.nrows() != n * dim:
@@ -729,6 +745,7 @@ class ModularFormsSpace_gammaG(SageObject):
         # solve the linear equation U*A = B
         columns = _independent_columns(A)
         U = A.matrix_from_columns(columns).change_ring(QQ).solve_left(B.matrix_from_columns(columns))
+        verbose(f"computed a basis of the {self._name()}", tm, level=2)
         return B, U
 
     def _coefficient_matrix(self, prec, gamma=None):
@@ -951,6 +968,7 @@ class ModularFormsSpace_gammaG(SageObject):
             raise ValueError(f"the Hecke operator T_{p} is not defined, because {p} divides the level {N}")
         if not G.has_surjective_determinant():
             raise NotImplementedError("Hecke operators are only implemented if det(G) contains all units")
+        tm = verbose(f"computing the Hecke operator T_{p} on the {self._name()}", level=2)
         E = self._eisenstein()
         N, phi = E.level(), len(E._units)
         bound = self.sturm_bound() + 1
@@ -975,7 +993,9 @@ class ModularFormsSpace_gammaG(SageObject):
             blocks.append(C)
         T = block_matrix(QQ, 1, bound, blocks, subdivide=False)
         columns = _independent_columns(self._basis()[0])
-        return A.matrix_from_columns(columns).solve_left(T.matrix_from_columns(columns))
+        result = A.matrix_from_columns(columns).solve_left(T.matrix_from_columns(columns))
+        verbose(f"computed the Hecke operator T_{p} on the {self._name()}", tm, level=2)
+        return result
 
     def hecke_polynomial(self, p, var='x'):
         r"""
@@ -1022,6 +1042,7 @@ def _sl2z_tuple(gamma):
     return (a, b, c, d)
 
 
+@quiet
 def _independent_columns(A):
     r"""
     Return a maximal set of linearly independent columns of a matrix.
@@ -1051,6 +1072,7 @@ def _independent_columns(A):
             return columns
 
 
+@quiet
 def _reduced_lattice_basis(B):
     r"""
     Return an LLL-reduced basis of the lattice of integral vectors in the row

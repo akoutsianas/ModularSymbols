@@ -103,6 +103,7 @@ from .group import GammaG, GammaG_class
 from .manin_symbols import ManinSymbolList_gammaG
 from .space import ModularSymbolsSpace_gammaG
 from .subspace import ModularSymbolsSubspace_gammaG
+from .verbose import quiet
 
 _cache = WeakValueDictionary()
 
@@ -719,7 +720,7 @@ class ModularSymbolsAmbient_gammaG(ModularSymbolsSpace_gammaG, ModularSymbolsAmb
         """
         n = ZZ(n)
         self._check_hecke_index(n)
-        verbose(f"computing the Hecke operator T_{n}")
+        tm = verbose(f"computing the Hecke operator T_{n}", level=2)
         G = self.group()
         F = list(n.factor())
         # use products if this is possible, which is faster
@@ -727,14 +728,15 @@ class ModularSymbolsAmbient_gammaG(ModularSymbolsSpace_gammaG, ModularSymbolsAmb
             result = self.hecke_matrix(F[0][0]**F[0][1])
             for p, e in F[1:]:
                 result = result * self.hecke_matrix(p**e)
-            return result
-        if len(F) == 1:
+        elif len(F) == 1 and F[0][1] > 1 and G.has_determinant(F[0][0]):
             p, e = F[0]
-            if e > 1 and G.has_determinant(p):
-                return (self.hecke_matrix(p) * self.hecke_matrix(p**(e - 1))
-                        - p**(self.weight() - 1) * self.diamond_bracket_matrix(p)
-                        * self.hecke_matrix(p**(e - 2)))
-        return self._hecke_rows(n)
+            result = (self.hecke_matrix(p) * self.hecke_matrix(p**(e - 1))
+                      - p**(self.weight() - 1) * self.diamond_bracket_matrix(p)
+                      * self.hecke_matrix(p**(e - 2)))
+        else:
+            result = self._hecke_rows(n)
+        verbose(f"computed the Hecke operator T_{n}", tm, level=2)
+        return result
 
     def _compute_hecke_matrix_prime(self, p, rows=None):
         r"""
@@ -1332,7 +1334,7 @@ class ModularSymbolsAmbient_gammaG(ModularSymbolsSpace_gammaG, ModularSymbolsAmb
         if rank == 0:
             E = self.free_module().zero_submodule()
         else:
-            E = self._eisenstein_operator().kernel()
+            E = quiet(self._eisenstein_operator().kernel)()
             if E.rank() != rank:
                 # this can happen in positive characteristic
                 raise NotImplementedError("the Eisenstein subspace could not be computed")
