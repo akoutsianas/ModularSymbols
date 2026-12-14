@@ -1629,6 +1629,72 @@ class GammaG_class(CongruenceSubgroupBase):
         from .differentials import HolomorphicDifferentials
         return HolomorphicDifferentials(self, names)
 
+    def rational_points(self, bound, algorithm=None, **kwds):
+        r"""
+        Return the rational points of the model of the modular curve `X_G` whose height is at
+        most a bound.
+
+        The model is the one that is returned by :meth:`canonical_model`, or by
+        :meth:`hyperelliptic_model` if the curve is hyperelliptic. The determinants of `G`
+        must be all units, and the genus must be at least two. See :mod:`modsym_gl2.points`.
+
+        INPUT:
+
+        - ``bound`` -- integer; the bound for the height. The height of a point of the
+          canonical model is `\max_i |x_i|` for coprime integral coordinates `x_i`, and the
+          height of a point of the hyperelliptic model is the height `\max(|a|, b)` of its
+          `x`-coordinate `a/b`, or `1` for the points at infinity.
+
+        - ``algorithm`` -- string (default: ``'ratpoints'`` for hyperelliptic models and
+          ``'padic'`` for canonical models); one of ``'ratpoints'``, ``'padic'``,
+          ``'elkies'`` and ``'sieve'``, see :func:`~modsym_gl2.points.rational_points`
+
+        - ``kwds`` -- options of the algorithm, see :func:`~modsym_gl2.points.padic_points`
+          and :func:`~modsym_gl2.points.elkies_points`
+
+        OUTPUT: the sorted list of the rational points of the model whose height is at most
+        ``bound``
+
+        EXAMPLES:
+
+        The curve `X_{\mathrm{sp}}^+(11)` is hyperelliptic of genus two; ratpoints finds six
+        rational points::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_sp_plus(11).rational_points(10^4)
+            [(1 : -1 : 0), (1 : 0 : 0), (0 : -1 : 1), (0 : 0 : 1), (1 : -3 : 1), (1 : -1 : 1)]
+
+        The canonical model of `X_{\mathrm{ns}}^+(13)` is a plane quartic. The `p`-adic
+        lattice method and the method of Elkies find the same seven rational points::
+
+            sage: G = Gamma_ns_plus(13)
+            sage: points = G.rational_points(1000); points
+            [(-1 : 1 : 0), (0 : 0 : 1), (0 : 1 : 0), (0 : 1 : 1), (2/3 : 1 : 1), (1 : 0 : 0), (1 : 1 : 0)]
+            sage: G.rational_points(100, algorithm='elkies') == G.rational_points(100)
+            True
+
+        They are the points with complex multiplication by the orders of class number one in
+        which `13` is inert::
+
+            sage: j = G.j_map()
+            sage: [EllipticCurve(j=j(P)).cm_discriminant() for P in points]
+            [-28, -19, -8, -11, -163, -67, -7]
+
+        The curve `X_{D_{10}}(11)` has no rational points of height at most `10^4`::
+
+            sage: GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]]).rational_points(10^4)
+            []
+
+        TESTS::
+
+            sage: Gamma_ns_plus(11).rational_points(10)
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+        """
+        from .points import rational_points
+        return rational_points(self._model()[0], bound, algorithm, **kwds)
+
     ###########################################################################
     # maps between modular curves
     ###########################################################################

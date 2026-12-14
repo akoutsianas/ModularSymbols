@@ -391,11 +391,11 @@ fᵢ dq/q = xⁱ dx/(2y + h(x)). So x = f₁/f₀, and here this is b₀/b₁::
 
 The map from X_G to the j-line uses the same coordinates. The curve X_ns⁺(16) has two
 rational points that do not belong to elliptic curves with complex multiplication, see
-[RZ]_::
+[RZ]_. Up to the height 1000 there are no others, see `Rational points of bounded height`_::
 
     sage: G = Gamma_ns_plus(16)
     sage: j = G.j_map()
-    sage: for P in G.hyperelliptic_model().rational_points(bound=30):
+    sage: for P in G.rational_points(1000):
     ....:     if j(P) not in cm_j_invariants(QQ):
     ....:         print(P, factor(j(P)))
     (-1/3 : -28/27 : 1) -1 * 2^18 * 3 * 5^3 * 13^3 * 17^-16 * 41^3 * 107^3
@@ -405,9 +405,9 @@ The map is j = 1728E₄³/(E₄³ - E₆²), where E₄ and E₆ are the Eisenst
 four and six. The method ``j.eisenstein_series()`` returns them as rational functions of the
 coordinates. The formulas are proved by comparing enough Fourier coefficients.
 
-The curve X_S4(13) is a plane quartic. Its rational points of small height are a point
-with j = 0, and three points with the j-invariants of Corollary 1.9 of [BC]_: the elliptic
-curves over ℚ with these j-invariants have the projective image S₄ modulo 13::
+The curve X_S4(13) is a plane quartic. Its rational points up to the height 1000 are a
+point with j = 0, and three points with the j-invariants of Corollary 1.9 of [BC]_: the
+elliptic curves over ℚ with these j-invariants have the projective image S₄ modulo 13::
 
     sage: G = Gamma_S4(13)
     sage: X = G.canonical_model('x,y,z'); X
@@ -415,7 +415,7 @@ curves over ℚ with these j-invariants have the projective image S₄ modulo 13
       4*x^4 - 7*x^3*y + 6*x^2*y^2 - 3*x*y^3 - x*y^2*z + 2*y^3*z + 4*x^2*z^2 - 7*x*y*z^2 + 9*y^2*z^2 + 3*x*z^3 + 5*y*z^3 + 3*z^4
     sage: j = G.j_map('x,y,z'); j.degree()
     91
-    sage: for P in X.rational_points(bound=12):
+    sage: for P in G.rational_points(1000):
     ....:     print(P, factor(j(P)) if j(P) else 0)
     (-1 : -1 : 1) -1 * 2^12 * 3^-13 * 5^3 * 11 * 13^4
     (-1/2 : -2 : 1) 2^18 * 3^3 * 5^-13 * 13^4 * 61^-13 * 127^3 * 139^3 * 157^3 * 283^3 * 929
@@ -849,6 +849,73 @@ For hyperelliptic curves, it can often not be proved that 2 does not divide the 
 H, see ``is_mordell_weil_saturated``; then the sieve does not use ℓ = 2.
 
 
+Rational points of bounded height
+---------------------------------
+
+The method ``rational_points`` returns the rational points of the model whose height is at
+most a bound B. The height of a point of the canonical model is the largest absolute value of
+its coordinates, when they are coprime integers. The height of a point of a hyperelliptic
+model is the height max(|a|, b) of its x-coordinate a/b, and the points at infinity have the
+height one, as in ratpoints [St]_ and Magma. There are three algorithms, and their results are
+proven:
+
+- ``'ratpoints'``, the default for hyperelliptic models: the program ratpoints of Stoll, which
+  is a part of PARI. Its running time is about B².
+
+- ``'padic'``, the default for canonical models: the p-adic lattice method. The integral
+  coordinates of the points that reduce to a point modulo p, or to a residue disc modulo pᵉ,
+  form a lattice of rank n + 1 in ℤⁿ⁺¹, and LLL and the enumeration of Fincke and Pohst find
+  its short vectors. For a curve in ℙⁿ, the running time is about B^(2/n).
+
+- ``'elkies'``: the method of Elkies [El]_ with the real place. Tubes around arcs cover the
+  real locus; interval arithmetic and the contraction mapping theorem prove that they contain
+  the whole real locus. The points near a short arc lie in a lattice, as above. The running
+  time is about B^(2/n), too, but with a larger constant; it is an independent check of the
+  p-adic method.
+
+The algorithm ``'sieve'`` is the function ``sieve`` of Sage, which ``X.rational_points(bound=B)``
+uses; its running time is about B². The curve X_D₁₀(11) has no rational points up to the
+height 10⁴, in agreement with the Mordell–Weil sieve::
+
+    sage: G.rational_points(10^4)
+    []
+
+The canonical model of X_ns⁺(17) is a curve of genus six in ℙ⁵. Its rational points up to the
+height 10⁴ are seven points with complex multiplication, by the orders of class number one in
+which 17 is inert::
+
+    sage: H = Gamma_ns_plus(17)
+    sage: points = H.rational_points(10^4); points
+    [(-1 : -1 : 1 : 0 : 0 : 1),
+     (-1 : 0 : 1 : 0 : 0 : 0),
+     (-2/3 : -1 : 4/3 : -1/3 : 1/3 : 1),
+     (-1/2 : 0 : -1/2 : 1 : 0 : 0),
+     (-2/5 : 4/5 : 2/5 : 3/5 : 6/5 : 1),
+     (0 : 0 : 0 : 1 : 0 : 0),
+     (0 : 0 : 0 : 1 : 0 : 1)]
+    sage: j = H.j_map()
+    sage: [EllipticCurve(j=j(P)).cm_discriminant() for P in points]
+    [-27, -7, -163, -28, -3, -11, -12]
+    sage: H.rational_points(1000, algorithm='elkies') == H.rational_points(1000)  # long time
+    True
+
+The function ``rational_points`` of the module ``points.py`` takes any hyperelliptic curve
+over ℚ, and any curve in a projective space over ℚ. The method of Elkies needs a curve whose
+real points are smooth, except for isolated points::
+
+    sage: from modsym_gl2.points import rational_points
+    sage: R.<u, v, w> = QQ[]
+    sage: rational_points(Curve(u^4 + v^4 - 17*w^4), 100, algorithm='elkies')
+    [(-2 : -1 : 1),
+     (-2 : 1 : 1),
+     (-1 : -2 : 1),
+     (-1 : 2 : 1),
+     (1 : -2 : 1),
+     (1 : 2 : 1),
+     (2 : -1 : 1),
+     (2 : 1 : 1)]
+
+
 Maps between modular curves
 ---------------------------
 
@@ -1071,13 +1138,12 @@ that it is not.
 All rational points of X₀(43)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The curve X₀(43) has genus three, and its canonical model is a plane quartic. A search
-finds three rational points: the two cusps, and a point with complex multiplication by the
-order of discriminant -43::
+The curve X₀(43) has genus three, and its canonical model is a plane quartic. Up to the
+height 1000, it has three rational points: the two cusps, and a point with complex
+multiplication by the order of discriminant -43::
 
     sage: G = GammaG(Gamma0(43))
-    sage: X = G.canonical_model('x,y,z')
-    sage: points = X.rational_points(bound=20); points
+    sage: points = G.rational_points(1000); points
     [(-3/2 : 1 : 1), (0 : 0 : 1), (0 : 1 : 0)]
     sage: j = G.j_map('x,y,z'); [j(P) for P in points]
     [-884736000, +Infinity, +Infinity]
@@ -1339,6 +1405,13 @@ What you should know
     verbose 1 (...: curve.py, _canonical_model) computed a canonical model, defined by 1 equation (time = ...)
     sage: set_verbose(0)
 
+- The method ``rational_points`` searches on the model of ``canonical_model`` or
+  ``hyperelliptic_model``, and the height depends on the model. On a canonical model in ℙⁿ,
+  where n = g - 1, the running time grows like B^(2/n), so the bound can be much larger for
+  curves of higher genus: a bound of 10⁴ takes about ten seconds for a plane quartic, and
+  one second for a curve of genus six. The method of Elkies needs a model whose real points
+  are smooth, except for isolated points.
+
 - Some methods of Sage make no sense for a general group, for example
   ``new_submodule``. They raise an error.
 
@@ -1380,6 +1453,9 @@ power series of the integrals in residue discs must give the tiny integrals. The
 Strassmann must be between the numbers of known rational points and the bounds of Coleman.
 The Mordell–Weil sieve must not exclude the reductions of known rational points, and its
 results must not depend on the base point.
+The three algorithms for rational points of bounded height are compared with each other, with
+naive searches and with the function ``sieve`` of Sage, and they must find the rational
+points of the curves in the LMFDB.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature. The images of divisors in the groups J(𝔽_p)/ℓJ(𝔽_p) are compared
 with the multiples of ℓ in these groups.
@@ -1430,6 +1506,10 @@ Files
 ``sieve.py``
     the Mordell–Weil sieve
 
+``points.py``
+    rational points of bounded height: ratpoints, the p-adic lattice method and the method
+    of Elkies
+
 ``verbose.py``
     messages about the progress of computations
 
@@ -1467,6 +1547,10 @@ References
 .. [E] B. Edixhoven, *On a result of Imin Chen*,
    `arXiv:alg-geom/9604008 <https://arxiv.org/abs/alg-geom/9604008>`_.
 
+.. [El] N. D. Elkies, *Rational points near curves and small nonzero |x³ - y²| via lattice
+   reduction*, Algorithmic Number Theory (ANTS-IV), Lecture Notes in Computer Science 1838
+   (2000), 33–63, `arXiv:math/0005139 <https://arxiv.org/abs/math/0005139>`_.
+
 .. [KM] K. Khuri-Makdisi, *Linear algebra algorithms for divisors on an algebraic curve*,
    Math. Comp. 73 (2004), 333–357, `arXiv:math/0105182 <https://arxiv.org/abs/math/0105182>`_.
 
@@ -1478,6 +1562,9 @@ References
 
 .. [S] S. Siksek, *Chabauty for symmetric powers of curves*, Algebra & Number Theory 3
    (2009), 209–236.
+
+.. [St] M. Stoll, *Documentation for the ratpoints program*,
+   `arXiv:0803.3165 <https://arxiv.org/abs/0803.3165>`_.
 
 .. [Z] D. Zywina, *Explicit open images for elliptic curves over ℚ*,
    `arXiv:2206.14959 <https://arxiv.org/abs/2206.14959>`_.

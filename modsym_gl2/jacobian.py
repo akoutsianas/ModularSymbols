@@ -1114,9 +1114,12 @@ def closed_points(curve, genus, p, degree):
     INPUT:
 
     - ``curve`` -- the model; a canonical model in a projective space over `\QQ`, or a
-      hyperelliptic curve over `\QQ`, whose equations have integral coefficients
+      hyperelliptic curve over `\QQ`, whose equations have integral coefficients; also any
+      other curve in a projective space over `\QQ` with such equations, whose intersections
+      with the hyperplanes `x_1 = a x_0` and with the linear subspaces `x_0 = \cdots =
+      x_{i - 1} = 0` are finite modulo `p`
 
-    - ``genus`` -- integer; the genus of the curve
+    - ``genus`` -- integer; the genus of the curve (only used if the curve is hyperelliptic)
 
     - ``p`` -- prime number; the model must have good reduction at `p`
 
@@ -1177,7 +1180,7 @@ def closed_points(curve, genus, p, degree):
     modulus = R(K.modulus().list()) if degree > 1 else t
     # The points are normalised such that the first nonzero coordinate is 1.
     fibers = [[x[0] - 1, x[1] - a] for a in F]
-    fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, g)]
+    fibers += [[x[j] for j in range(i)] + [x[i] - 1] for i in range(1, len(x))]
     seen = set()
     for fiber in fibers:
         for P in _variety(S.ideal(equations + fiber), K):
