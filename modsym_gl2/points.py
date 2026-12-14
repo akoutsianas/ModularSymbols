@@ -31,6 +31,12 @@ uses also interval arithmetic for the real points:
   `B^{2/n}`, too; Elkies proved that the exponent `2/n` is the best possible. It is slower than
   the `p`-adic method by a constant factor, and it serves as an independent check.
 
+The curve can be reducible. The `p`-adic method needs a curve that has no component in a
+hyperplane `x_1 = a x_0`, and the method of Elkies needs a reduced curve whose real points are
+smooth, except for isolated points: two real branches that cross are not allowed. Otherwise, they
+raise an error, and a change of coordinates, or the algorithm ``'sieve'`` that has no conditions,
+helps.
+
 The function ``sieve`` of Sage [Hut2015]_, which ``X.rational_points(bound=B)`` uses for
 subschemes of a projective space, reduces the points modulo prime numbers whose product is about
 `B^2`, so its running time is about `B^2`. It is available as the algorithm ``'sieve'``.
@@ -95,7 +101,8 @@ REFERENCES:
 # ****************************************************************************
 
 from itertools import combinations, product
-from math import exp, factorial, floor, gamma, log, log2, pi, sqrt
+from math import comb, exp, factorial, floor, gamma, lgamma, log, log2, pi, sqrt
+from random import Random
 
 import gmpy2
 import numpy
@@ -115,7 +122,7 @@ from sage.rings.qqbar import AA
 from sage.rings.rational_field import QQ
 from sage.rings.real_double import RDF
 from sage.rings.real_mpfi import RealIntervalField
-from sage.schemes.projective.projective_space import ProjectiveSpace
+from sage.schemes.projective.projective_space import ProjectiveSpace, ProjectiveSpace_ring
 
 from .jacobian import closed_points
 from .verbose import plural, quiet
@@ -132,11 +139,27 @@ SUBSPACE_LIMIT = 3000
 # singular points are used.
 PRIME_TRIES = 3
 
+# The number of prime numbers that are skipped, because the intersections of the curve with the
+# hyperplanes x_1 = a x_0 are not finite modulo them, before the search gives up.
+PRIME_FAILURES = 10
+
 # The degree of the polynomials that approximate the real points of a curve in a tube.
 TUBE_DEGREE = 40
 
 # The largest number of tubes around the real points of a curve.
 TUBE_LIMIT = 20000
+
+# The number of random projections that are tried, after the first pairs of coordinates.
+PROJECTION_TRIES = 200
+
+# The number of times that the critical points are computed with other random combinations of the
+# equations if they are not finite.
+CRITICAL_TRIES = 4
+
+# If the curve in `\mathbb{P}^n` has more equations than this, then the critical points of the
+# projection are computed with random combinations of the equations, instead of all subsets of
+# n - 1 of them.
+CRITICAL_SUBSETS = 300
 
 
 def rational_points(X, bound, algorithm=None, **kwds):
@@ -254,7 +277,21 @@ def ratpoints(C, bound):
           (0 : -1 : 1),
           (0 : 1 : 1),
           (1 : 0 : 1)])
+
+    The coefficients can be rational numbers, and the curve must be defined over `\QQ`::
+
+        sage: R.<t> = QQ[]
+        sage: D = HyperellipticCurve((t^6 - 3*t^4 + t^2 + 1)/4)
+        sage: len(ratpoints(D, 1000)), len(ratpoints(C, 1000))
+        (10, 10)
+        sage: S.<u> = GF(7)[]
+        sage: ratpoints(HyperellipticCurve(u^6 + u^3 + 1), 10)
+        Traceback (most recent call last):
+        ...
+        ValueError: the curve must be defined over QQ
     """
+    if C.base_ring() not in (QQ, ZZ):
+        raise ValueError("the curve must be defined over QQ")
     B = ZZ(bound)
     if B < 1:
         return []
@@ -273,7 +310,8 @@ def padic_points(X, bound, primes=None, precision=None):
 
     INPUT:
 
-    - ``X`` -- a curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`
+    - ``X`` -- a curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`, that has no
+      component in a hyperplane `x_1 = a x_0`
 
     - ``bound`` -- integer
 
@@ -374,6 +412,22 @@ def padic_points(X, bound, primes=None, precision=None):
         Traceback (most recent call last):
         ...
         ValueError: the scheme must be a curve
+
+    A curve with a component in a hyperplane `x_1 = a x_0` is not accepted, because the points
+    modulo `p` cannot be enumerated; a change of the coordinates helps. The same error is raised
+    if a prime number that is given has this property::
+
+        sage: padic_points(P.subscheme((x - y)*(x^2 + y^2 - 3*z^2)), 10)
+        Traceback (most recent call last):
+        ...
+        ValueError: the intersections of the curve with the hyperplanes x_1 = a x_0 are not finite modulo any...
+        sage: Y = P.subscheme((x - z)*(x^2 + y^2 - 3*z^2))
+        sage: padic_points(Y, 10) == sieve(Y, 10)
+        True
+        sage: padic_points(P.subscheme(x^4 + y^4 - 17*z^4), 10, primes=[17])
+        Traceback (most recent call last):
+        ...
+        ValueError: the intersections of the curve with the hyperplanes x_1 = a x_0 are not finite modulo 17
     """
     curve = _Equations(X)
     B = ZZ(bound)
@@ -418,8 +472,8 @@ def elkies_points(X, bound, volume=8):
 
     INPUT:
 
-    - ``X`` -- a curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`, whose real
-      points are smooth, except for isolated real points
+    - ``X`` -- a reduced curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`, whose
+      real points are smooth, except for isolated real points
 
     - ``bound`` -- integer
 
@@ -509,6 +563,18 @@ def elkies_points(X, bound, volume=8):
         Traceback (most recent call last):
         ...
         ValueError: the curve seems to be singular at a real point
+        sage: elkies_points(P.subscheme((x^2 + y^2 + z^2)^2), 10)
+        Traceback (most recent call last):
+        ...
+        ValueError: the curve must be reduced
+
+    The real crunodes of a line and a conic are found also if the arcs of the real locus run into
+    them::
+
+        sage: elkies_points(P.subscheme((-5*x + 2*y - 4*z)*(-2*x^2 + 15*x*y + 10*y^2 - 2*x*z - 3*y*z - 4*z^2)), 10)
+        Traceback (most recent call last):
+        ...
+        ValueError: the curve seems to be singular at a real point
     """
     curve = _Equations(X)
     B = ZZ(bound)
@@ -517,6 +583,9 @@ def elkies_points(X, bound, volume=8):
     tm = verbose(f"searching for the rational points of height at most {B} with the method of Elkies")
     l0, l1 = _projection(curve)
     delta, infinity = _critical_values(curve, l0, l1)
+    if not delta:
+        # every point of the curve is critical
+        raise ValueError("the curve must be reduced")
     samples = _sample_points(curve, l0, l1, delta, infinity)
     verbose(f"using the projection ({l0} : {l1}): {plural(len(samples), 'real point')} in the fibres between "
             f"the critical values")
@@ -566,13 +635,21 @@ class _Equations:
         sage: _Equations(ProjectiveSpace(QQ, 1).subscheme([]))
         Traceback (most recent call last):
         ...
-        ValueError: the ambient space must be a projective space of dimension at least 2
+        ValueError: the ambient space must be a projective space over QQ of dimension at least 2
+        sage: _Equations(ProjectiveSpace(GF(7), 2).subscheme([]))
+        Traceback (most recent call last):
+        ...
+        ValueError: the ambient space must be a projective space over QQ of dimension at least 2
+        sage: _Equations(AffineSpace(QQ, 2).subscheme([]))
+        Traceback (most recent call last):
+        ...
+        ValueError: the ambient space must be a projective space over QQ of dimension at least 2
     """
 
     def __init__(self, X):
         A = X.ambient_space()
-        if A.base_ring() is not QQ or A.dimension() < 2:
-            raise ValueError("the ambient space must be a projective space of dimension at least 2")
+        if not isinstance(A, ProjectiveSpace_ring) or A.base_ring() is not QQ or A.dimension() < 2:
+            raise ValueError("the ambient space must be a projective space over QQ of dimension at least 2")
         if X.dimension() != 1:
             raise ValueError("the scheme must be a curve")
         self.X = X
@@ -806,10 +883,13 @@ class _LatticeSearch:
             self.record(basis[0])
             return
         if k < m:
-            norms = 1.0
-            for j in range(1, k):
-                norms *= float(mpq(d[j + 1], d[j]))
-            if _ball_volume(k - 1, sqrt(float(bound2))) / sqrt(norms) > SUBSPACE_LIMIT:
+            # the logarithm of the expected number of vectors in the subspace, which are the
+            # lattice points in a ball of dimension k - 1 whose volume is divided by the
+            # covolume of the lattice; the numbers are too large for floats if the lattice
+            # is very skew
+            log_count = _log_ball_volume(k - 1, log(int(bound2)) / 2) - sum(
+                log(int(d[j + 1])) - log(int(d[j])) for j in range(1, k)) / 2
+            if log_count > log(SUBSPACE_LIMIT):
                 if self.subspace(basis[:k]):
                     return
         squares = [mpq(d[j + 1], d[j]) for j in range(k)]
@@ -928,6 +1008,26 @@ def _ball_volume(m, r):
     return pi**(m / 2) / gamma(m / 2 + 1) * r**m
 
 
+def _log_ball_volume(m, log_r):
+    r"""
+    Return the logarithm of the volume of the ball of radius `r` in `\RR^m`, if `\log r` is given.
+
+    EXAMPLES::
+
+        sage: from math import exp, log, pi
+        sage: from modsym_gl2.points import _ball_volume, _log_ball_volume
+        sage: abs(exp(_log_ball_volume(3, log(2.0))) / _ball_volume(3, 2.0) - 1) < 1e-12
+        True
+
+    The radius can be too large for a float::
+
+        sage: abs(_log_ball_volume(2, 2000.0) - 2 * 2000.0 - log(pi)) < 1e-9
+        True
+    """
+    m = int(m)
+    return (m / 2) * log(pi) - lgamma(m / 2 + 1) + m * log_r
+
+
 def _padic_discs(curve, bound2, e, primes=None):
     r"""
     Return the lattices of lifts of the points of a curve modulo some prime numbers.
@@ -965,14 +1065,18 @@ def _padic_discs(curve, bound2, e, primes=None):
             p = ZZ(p)
             if not p.is_prime():
                 raise ValueError(f"{p} is not a prime number")
-            data[p] = _discs(curve, p, e)[0]
+            try:
+                data[p] = _discs(curve, p, e)[0]
+            except ValueError:
+                raise ValueError(f"the intersections of the curve with the hyperplanes x_1 = a x_0 are not "
+                                 f"finite modulo {p}") from None
             if not data[p]:
                 break
         return data
     # log of the product N of the prime numbers
     target = 2 * log(_ball_volume(n + 1, sqrt(bound2))) / (n * (n + 1))
     r = 1 if target < log(30) else 2 if target < log(10**5) else 3
-    p, tries, logN = ZZ(1), 0, 0.0
+    p, tries, failures, logN = ZZ(1), 0, 0, 0.0
     for i in range(r):
         size = exp((target - logN) / (r - i))
         p = next_prime(max(p, ZZ(int(size)) - 1))
@@ -981,6 +1085,11 @@ def _padic_discs(curve, bound2, e, primes=None):
                 discs, smooth = _discs(curve, p, e)
             except ValueError:
                 discs, smooth = None, False
+                failures += 1
+                if failures > PRIME_FAILURES:
+                    raise ValueError("the intersections of the curve with the hyperplanes x_1 = a x_0 are not "
+                                     "finite modulo any of the prime numbers that were tried; the curve has "
+                                     "probably a component in such a hyperplane, so change the coordinates") from None
             if discs is not None and (smooth or tries >= PRIME_TRIES):
                 break
             tries += 1
@@ -1198,7 +1307,8 @@ def _projection(curve):
     - ``curve`` -- the equations of a curve in `\mathbb{P}^n`, see :class:`_Equations`
 
     OUTPUT: a pair ``(l0, l1)`` of linear forms in the coordinate ring of `\mathbb{P}^n` over
-    `\QQ`; pairs of coordinates are tried first, and then forms with coefficients `-1, 0, 1`
+    `\QQ`; some pairs of coordinates are tried first, and then pairs of forms with three nonzero
+    coefficients of small absolute values, which are chosen at random with a fixed seed
 
     EXAMPLES:
 
@@ -1213,11 +1323,22 @@ def _projection(curve):
     x = S.gens()
     n = curve.n
     ideal = curve.scheme.defining_ideal()
-    candidates = [(x[i], x[j]) for i in range(n + 1) for j in range(i + 1, n + 1)]
-    candidates += [(sum(a * xi for a, xi in zip(u, x)), sum(b * xi for b, xi in zip(v, x)))
-                   for u in product([0, 1, -1], repeat=n + 1) for v in product([0, 1, -1], repeat=n + 1)
-                   if sum(map(abs, u)) == 2 and sum(map(abs, v)) == 2]
-    for l0, l1 in candidates:
+    rng = Random(0)
+
+    def candidates():
+        for i, j in list(combinations(range(n + 1), 2))[:12]:
+            yield x[i], x[j]
+        # a generic subspace of codimension two does not meet the curve; the coefficients are
+        # larger if the curve meets many of the subspaces with small coefficients
+        for k in range(PROJECTION_TRIES):
+            coefficients = [c for c in range(-1 - k // 50, 2 + k // 50) if c]
+            forms = []
+            for _ in range(2):
+                support = rng.sample(range(n + 1), min(n + 1, 3))
+                forms.append(sum(rng.choice(coefficients) * x[i] for i in support))
+            yield forms[0], forms[1]
+
+    for l0, l1 in candidates():
         if matrix(QQ, [[form.monomial_coefficient(xi) for xi in x] for form in (l0, l1)]).rank() < 2:
             continue
         if (ideal + S.ideal([l0, l1])).dimension() == 0:
@@ -1252,6 +1373,20 @@ def _critical_values(curve, l0, l1):
         sage: curve = _Equations(P.subscheme(x^4 + y^4 - 17*z^4))
         sage: _critical_values(curve, x, y)
         (t^4 + 1, False)
+
+    If the curve has many equations, then the determinants are computed with random combinations
+    of the equations, instead of all subsets of them. The critical values of the twisted cubic
+    are the same::
+
+        sage: import modsym_gl2.points as points
+        sage: Q.<a, b, c, d> = ProjectiveSpace(QQ, 3)
+        sage: curve = _Equations(Q.subscheme([a*c - b^2, b*d - c^2, a*d - b*c]))
+        sage: _critical_values(curve, a, d)
+        (t, True)
+        sage: old, points.CRITICAL_SUBSETS = points.CRITICAL_SUBSETS, 0
+        sage: _critical_values(curve, a, d)
+        (t, True)
+        sage: points.CRITICAL_SUBSETS = old
     """
     S = curve.scheme.ambient_space().coordinate_ring()
     x = S.gens()
@@ -1259,17 +1394,32 @@ def _critical_values(curve, l0, l1):
     F = [S(f) for f in curve.equations]
     J = [[f.derivative(xi) for xi in x] for f in F]
     L = [[form.monomial_coefficient(xi) for xi in x] for form in (l0, l1)]
-    minors = [matrix(S, [J[r] for r in rows] + L).det() for rows in combinations(range(len(F)), n - 1)]
     name = 't'
     while name in S.variable_names():
         name += 't'
     T = PolynomialRing(QQ, list(S.variable_names()) + [name])
     t = T.gens()[-1]
-    E = T.ideal([T(f) for f in F + minors] + [T(l0) - 1, T(l1) - t]).elimination_ideal(list(T.gens()[:-1]))
     U = PolynomialRing(QQ, 't')
-    delta = U.zero()
-    for g in E.gens():
-        delta = delta.gcd(g.univariate_polynomial(U))
+    rng = Random(0)
+    for attempt in range(CRITICAL_TRIES):
+        if attempt == 0 and comb(len(F), n - 1) <= CRITICAL_SUBSETS:
+            families = [[J[r] for r in rows] for rows in combinations(range(len(F)), n - 1)]
+        else:
+            # the rows of the matrix of n - 1 generic combinations of the equations: its critical
+            # points contain those of the curve, and for generic combinations there are not more
+            # than a few others
+            M = matrix(S, J)
+            families = []
+            for _ in range(2):
+                A = matrix(ZZ, n - 1, len(F), [rng.randint(-3, 3) for _ in range((n - 1) * len(F))])
+                families.append([list(row) for row in A * M])
+        minors = [matrix(S, rows + L).det() for rows in families]
+        E = T.ideal([T(f) for f in F + minors] + [T(l0) - 1, T(l1) - t]).elimination_ideal(list(T.gens()[:-1]))
+        delta = U.zero()
+        for g in E.gens():
+            delta = delta.gcd(g.univariate_polynomial(U))
+        if delta:
+            break
     infinity = S.ideal(F + minors + [l0]).dimension() > 0
     return delta, infinity
 
@@ -1299,6 +1449,18 @@ def _sample_points(curve, l0, l1, delta, infinity):
         sage: curve = _Equations(P.subscheme(x^4 + y^4 - 17*z^4))
         sage: _sample_points(curve, x, y, *_critical_values(curve, x, y))
         [[1, 0, -0.4924790605054524?], [1, 0, 0.4924790605054524?]]
+
+    The samples are rational numbers strictly between the critical values, also if these are
+    rational numbers with a small denominator, since the fibre over a critical value could contain
+    an isolated singular point. If the critical values are `0` and `1`, then the samples are `1/2`
+    and the integer `2` above the largest critical value, and also `-1` below the smallest one if
+    `\infty` is a critical value::
+
+        sage: U.<t> = QQ[]
+        sage: sorted(set(Q[1] / Q[0] for Q in _sample_points(curve, x, y, t*(t - 1), False)))
+        [1/2, 2]
+        sage: sorted(set(Q[1] / Q[0] for Q in _sample_points(curve, x, y, t*(t - 1), True)))
+        [-1, 1/2, 2]
     """
     S = l0.parent()
     x = S.gens()
@@ -1306,12 +1468,19 @@ def _sample_points(curve, l0, l1, delta, infinity):
     roots = sorted(delta.roots(AA, multiplicities=False))
     values = []
     for a, b in zip(roots, roots[1:]):
+        # a rational number t with a < t < b; the fibre over t contains no critical point, so
+        # no isolated singular point
         prec = 53
         while True:
             R = RealIntervalField(prec)
-            if R(a).upper() < R(b).lower():
-                values.append(R(R(a).upper(), R(b).lower()).simplest_rational())
-                break
+            lo, hi = R(a).upper().exact_rational(), R(b).lower().exact_rational()
+            if lo < hi:
+                # the roots can be equal to lo and hi, so we use the middle half of the interval
+                w = (hi - lo) / 4
+                interval = R(lo + w, hi - w)
+                if lo < interval.lower().exact_rational() and interval.upper().exact_rational() < hi:
+                    values.append(interval.simplest_rational())
+                    break
             prec *= 2
     if roots:
         values.append(roots[-1].floor() + 1)
@@ -1350,6 +1519,16 @@ class _RealLocus:
         sage: real = _RealLocus(_Equations(P.subscheme(x^4 + y^4 - 17*z^4)), 100)
         sage: real.bits, real.rho, real.target
         (84, 1/134217728, 1/17592186044416)
+
+    The equations of the real locus are well conditioned, whatever the generators of the ideal are:
+    here the three quadrics of the twisted cubic are recovered from badly scaled generators, with
+    coefficients between one and two in absolute value::
+
+        sage: Q.<a, b, c, d> = ProjectiveSpace(QQ, 3)
+        sage: q1, q2, q3 = a*c - b^2, b*d - c^2, a*d - b*c
+        sage: real = _RealLocus(_Equations(Q.subscheme([q1, q2 + 10^12*q3, q3])), 100)
+        sage: sorted(sorted(abs(t) for t in f.coefficients()) for f in real.equations)
+        [[1, 1], [1, 1], [1, 1]]
     """
 
     def __init__(self, curve, bound, volume=8):
@@ -1357,7 +1536,19 @@ class _RealLocus:
         self.n = curve.n
         S = curve.scheme.ambient_space().coordinate_ring()
         self.gens = S.gens()
-        self.equations = [S(f) for f in curve.equations]
+        # The rank of the Jacobian matrix is tested numerically, so the equations are replaced by
+        # well conditioned ones: a basis of the span of the equations of each degree that is
+        # reduced with LLL, whose vectors are scaled by powers of two such that their largest
+        # coefficients are between one and two.
+        self.equations = []
+        for degree in sorted({f.degree() for f in curve.equations}):
+            fs = [f for f in curve.equations if f.degree() == degree]
+            monomials = sorted({m for f in fs for m in f.monomials()})
+            M = matrix(ZZ, [[f.monomial_coefficient(m) for m in monomials] for f in fs]).LLL()
+            for row in M.rows():
+                if row:
+                    f = sum(c * S(m) for c, m in zip(row, monomials))
+                    self.equations.append(f / 2**(max(abs(c) for c in row).nbits() - 1))
         self.jacobian = [[fast_callable(f.derivative(x), vars=self.gens, domain=RDF) for x in self.gens]
                          for f in self.equations]
         self.bound = ZZ(bound)
@@ -1568,6 +1759,9 @@ class _Tube:
         # the half-length
         sizes = [max(abs(V[j][a]) for j in range(n - 1)) for a in range(D + 1)]
         radii = [float(sizes[a])**(-1 / a) for a in range(D // 2, D + 1) if sizes[a]]
+        if min([0.5] + radii) == 0:
+            # the coefficients are too large for floats, so the centre is a singular point
+            raise ValueError("the curve seems to be singular at a real point")
         eps = QQ(2)**floor(log2(min([0.5] + radii) / 2))
         while True:
             eta = max(f(eps) for f in T0)
@@ -1787,7 +1981,10 @@ class _Tube:
                 for g, gg in _osculating(p, n):
                     alpha = [a / gg for a in g]
                     a = sum(abs(sum(u * v for u, v in zip(alpha, pl))) * mpfr(hq)**i for i, pl in enumerate(p))
-                    a = B * (a + mpfr(eta) * sum(abs(sum(u * v for u, v in zip(alpha, Nm))) for Nm in Nf))
+                    # the errors delta and eta are included, since a form can vanish on the arc, for
+                    # example on a line, and then the bound would be zero without them
+                    a = B * (a + mpfr(eta) * sum(abs(sum(u * v for u, v in zip(alpha, Nm))) for Nm in Nf)
+                             + mpfr(delta) * sum(abs(u) for u in alpha))
                     rows.append([mpz(gmpy2.rint(u / a * mpfr(2)**K)) for u in alpha])
                     approximations.append(log2(float(a)) + 0.5 * log2(float(gg)))
                 # the exact bounds

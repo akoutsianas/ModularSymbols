@@ -2,12 +2,15 @@
 Tests for the search for rational points of bounded height.
 
 The three algorithms are compared with each other, with naive searches and with the function
-sieve of Sage. On the models of the modular curves of the file lmfdb_points.json, the search
-must find the rational points that the LMFDB lists.
+sieve of Sage, also on random curves, on reducible curves, and on curves in a line or a plane
+of a projective space. On the models of the modular curves of the file lmfdb_points.json, the
+search must find the rational points that the LMFDB lists.
 """
 
+from random import Random
+
 import pytest
-from sage.all import QQ, ZZ, Gamma0, HyperellipticCurve, PolynomialRing, ProjectiveSpace, gcd, matrix
+from sage.all import GF, QQ, ZZ, AffineSpace, Gamma0, HyperellipticCurve, PolynomialRing, ProjectiveSpace, gcd, matrix, vector
 from sage.schemes.projective.projective_rational_point import sieve
 from test_lmfdb import POINTS, group, label, maps_to_our_model
 from test_mordell_weil import D10
@@ -76,6 +79,8 @@ HYPERELLIPTIC = [
     (x**7 - 2 * x**6 + x**5 - 3 * x**4 - x**3 - 2 * x**2 - x, x**4 + x**2 + 1),
     (x**6 + 2 * x**5 - 7 * x**2 + 4, x**3 + x),
     (4 * x**6 + 1, 0),
+    ((x**6 - 3 * x**4 + x**2 + 1) / 4, 0),
+    (x**6 + 2 * x**5 - 7 * x**2 + 4, (x**3 + x) / 2),
 ]
 
 
@@ -166,3 +171,148 @@ def test_lmfdb_points(curve):
     normalized = {normalize(P, hyperelliptic, genus) for P in found}
     assert len(normalized) == len(found)
     assert known <= normalized
+
+
+ACNODE = Y**2 * Z - (X - Z)**2 * (X - 2 * Z)
+CHANGES = [((0, 0, -1), (0, -1, 0), (1, -1, 0)), ((1, -1, 2), (0, 2, -1), (1, 2, 0))]
+
+
+@pytest.mark.parametrize("M", CHANGES, ids=["M1", "M2"])
+def test_acnode_in_a_critical_fibre(M):
+    """
+    The cubic y^2 z = (x - z)^2 (x - 2 z) has an acnode, an isolated real singular point, at
+    (1 : 0 : 1). After these changes of coordinates, the acnode lies in the fibre of the projection
+    over a critical value that is the simplest rational number of an interval between two critical
+    values, so a method that samples the closed interval samples the fibre with the acnode. The
+    fibres of the samples must not be over critical values, because an isolated singular point
+    cannot be covered by tubes.
+    """
+    F = ACNODE(*(matrix(ZZ, M) * vector([X, Y, Z])))
+    C = P2.subscheme(F)
+    expected = sieve(C, 12)
+    assert expected and padic_points(C, 12) == expected
+    assert elkies_points(C, 12) == expected
+
+
+def test_reducible_curves():
+    "Components are allowed, but the method of Elkies needs real points that are not singular."
+    C = P2.subscheme((X - Z) * (X**2 + Y**2 - 3 * Z**2))
+    expected = sieve(C, 10)
+    assert len(expected) > 20 and padic_points(C, 10) == expected
+    with pytest.raises(ValueError, match="singular at a real point"):
+        elkies_points(C, 10)
+    # a line in the real locus: its tubes lie in a plane, and the forms that vanish on the plane
+    # have bounds that come only from the rounding errors
+    C = P2.subscheme((X + Y) * (6 * X**2 - 11 * X * Y - 6 * Y**2 - X * Z - 7 * Y * Z + 3 * Z**2))
+    assert len(sieve(C, 10)) > 100 and elkies_points(C, 10) == sieve(C, 10)
+    with pytest.raises(ValueError, match="hyperplanes"):
+        padic_points(C, 10)
+    # a component in a hyperplane x_1 = a x_0 is not accepted by the p-adic method
+    with pytest.raises(ValueError, match="hyperplanes"):
+        padic_points(P2.subscheme((X - Y) * (X**2 + Y**2 - 3 * Z**2)), 10)
+    # the arcs of the real locus of a line and a conic run into their two real crunodes
+    L = (-5 * X + 2 * Y - 4 * Z) * (-2 * X**2 + 15 * X * Y + 10 * Y**2 - 2 * X * Z - 3 * Y * Z - 4 * Z**2)
+    with pytest.raises(ValueError, match="singular at a real point"):
+        elkies_points(P2.subscheme(L), 10)
+    # the equations of the double conic have no real points
+    D = P2.subscheme((X**2 + Y**2 + Z**2)**2)
+    assert padic_points(D, 10) == []
+    with pytest.raises(ValueError, match="reduced"):
+        elkies_points(D, 10)
+
+
+@pytest.mark.parametrize("name, C, B", [
+    ("line", P3.subscheme([X2 - 2 * X0, X3 + X1]), 12),
+    ("conic in a plane", P3.subscheme([X3, X0**2 + X1**2 - X2**2]), 15),
+    ("oblique plane", P3.subscheme([X0 + X1 + 3 * X2 - 2 * X3, X0**2 + X1**2 - X2**2]), 12),
+], ids=["line", "plane conic", "conic in an oblique plane"])
+def test_curves_in_a_subspace(name, C, B):
+    "The osculating spaces of a curve in a plane or a line do not span the space, which is no problem."
+    expected = sieve(C, B)
+    assert expected and padic_points(C, B) == expected
+    assert elkies_points(C, B) == expected
+
+
+def test_unbalanced_equations():
+    "The Jacobian matrix of the equations is well conditioned, whatever the generators of the ideal are."
+    q1, q2, q3 = X0 * X2 - X1**2, X1 * X3 - X2**2, X0 * X3 - X1 * X2
+    expected = sieve(P3.subscheme([q1, q2, q3]), 10)
+    for equations in ([q1, q2 + 10**12 * q3, q3], [q1 + 10**8 * q3, q2, q3],
+                      [q1, q2 + 10**12 * q3, q3 + 10**6 * q1 + 7 * q2]):
+        C = P3.subscheme(equations)
+        assert padic_points(C, 10) == expected
+        assert elkies_points(C, 10) == expected
+
+
+def test_wrong_input():
+    "The schemes must be curves in a projective space over the rational numbers."
+    S = PolynomialRing(GF(7), "u")
+    with pytest.raises(ValueError, match="defined over QQ"):
+        ratpoints(HyperellipticCurve(S.gen()**6 + S.gen()**3 + 1), 10)
+    A = AffineSpace(QQ, 2, "u,v")
+    for algorithm in (padic_points, elkies_points):
+        with pytest.raises(ValueError, match="projective space over QQ"):
+            algorithm(A.subscheme([A.gen(0)**2 + A.gen(1)**2 - 1]), 10)
+        with pytest.raises(ValueError, match="projective space over QQ"):
+            algorithm(ProjectiveSpace(GF(7), 2, "x,y,z").subscheme([]), 10)
+        # a surface and a point
+        for equations in ([X0], [X0, X1, X2]):
+            with pytest.raises(ValueError, match="must be a curve"):
+                algorithm(P3.subscheme(equations), 10)
+
+
+def random_form(rng, ring, degree, points):
+    "Return a form of the given degree with small random coefficients that vanishes at the points."
+    monomials = ring.monomials_of_degree(degree)
+    kernel = matrix(ZZ, [[m(*p) for m in monomials] for p in points]).right_kernel_matrix(basis="LLL")
+    for _ in range(20):
+        v = sum(rng.randint(-2, 2) * row for row in kernel.rows())
+        if v:
+            return sum(c * m for c, m in zip(v, monomials))
+
+
+def random_points(rng, n, k, height):
+    "Return k different points of a projective space, with coprime integral coordinates."
+    points = {}
+    while len(points) < k:
+        v = [rng.randint(-height, height) for _ in range(n + 1)]
+        if gcd(v) == 1 and any(v):
+            points[normalize(v)] = v
+    return list(points.values())
+
+
+def test_random_curves():
+    """
+    The methods agree with the sieve on random plane curves of degree three and four through some
+    points, and on random intersections of two quadrics in P^3. Some of these curves have
+    components in a hyperplane x_1 = a x_0, or two real branches that cross, and the methods
+    refuse them with the errors that explain it.
+    """
+    rng = Random(2026)
+    results = {"padic": 0, "elkies": 0}
+    refused = {"padic": "hyperplanes", "elkies": "singular at a real point"}
+    curves = []
+    for degree, count in [(3, 4), (4, 2)]:
+        while count:
+            F = random_form(rng, P2.coordinate_ring(), degree, random_points(rng, 2, degree + 2, 4))
+            if F and F.is_squarefree():
+                curves.append(P2.subscheme(F))
+                count -= 1
+    while len(curves) < 8:
+        points = random_points(rng, 3, 3, 3)
+        q = [random_form(rng, P3.coordinate_ring(), 2, points) for _ in range(2)]
+        if all(q):
+            C = P3.subscheme(q)
+            if C.dimension() == 1:
+                curves.append(C)
+    for C in curves:
+        B = 10 if C.ambient_space().dimension() == 2 else 6
+        expected = sieve(C, B)
+        for name, algorithm in [("padic", padic_points), ("elkies", elkies_points)]:
+            try:
+                assert algorithm(C, B) == expected
+                results[name] += 1
+            except ValueError as e:
+                assert refused[name] in str(e) or "reduced" in str(e), (C, e)
+    # most of the curves are accepted, so that the test does not only check the errors
+    assert results["padic"] >= 4 and results["elkies"] >= 4

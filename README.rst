@@ -900,8 +900,10 @@ which 17 is inert::
     True
 
 The function ``rational_points`` of the module ``points.py`` takes any hyperelliptic curve
-over ℚ, and any curve in a projective space over ℚ. The method of Elkies needs a curve whose
-real points are smooth, except for isolated points::
+over ℚ, and any curve in a projective space over ℚ. The p-adic method needs a curve that has
+no component in a hyperplane x₁ = a x₀, and the method of Elkies needs a reduced curve whose
+real points are smooth, except for isolated points. Otherwise they raise an error, and the
+algorithm ``'sieve'`` or a change of coordinates helps::
 
     sage: from modsym_gl2.points import rational_points
     sage: R.<u, v, w> = QQ[]
