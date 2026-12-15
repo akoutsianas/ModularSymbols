@@ -4,19 +4,22 @@ Tests for the search for rational points of bounded height.
 The three algorithms are compared with each other, with naive searches and with the function
 sieve of Sage, also on random curves, on reducible curves, and on curves in a line or a plane
 of a projective space. On the models of the modular curves of the file lmfdb_points.json, the
-search must find the rational points that the LMFDB lists.
+search must find the rational points that the LMFDB lists. Over number fields, the p-adic
+method is compared with the enumeration of Sage, and with the points of degree two of
+X_D10(11). The bounds for the heights are small, so that the tests are fast.
 """
 
+from itertools import product
 from random import Random
 
 import pytest
-from sage.all import GF, QQ, ZZ, AffineSpace, Gamma0, HyperellipticCurve, PolynomialRing, ProjectiveSpace, gcd, matrix, vector
+from sage.all import GF, QQ, ZZ, AffineSpace, Gamma0, HyperellipticCurve, NumberField, PolynomialRing, ProjectiveSpace, QuadraticField, RealField, gcd, identity_matrix, matrix, oo, vector
 from sage.schemes.projective.projective_rational_point import sieve
 from test_lmfdb import POINTS, group, label, maps_to_our_model
 from test_mordell_weil import D10
 
 from modsym_gl2.all import Gamma_ns_plus, GammaG
-from modsym_gl2.points import elkies_points, padic_points, ratpoints
+from modsym_gl2.points import _LatticeSearch, elkies_points, padic_points, rational_points, ratpoints
 
 
 def normalize(P, hyperelliptic=False, genus=None):
@@ -316,3 +319,167 @@ def test_random_curves():
                 assert refused[name] in str(e) or "reduced" in str(e), (C, e)
     # most of the curves are accepted, so that the test does not only check the errors
     assert results["padic"] >= 4 and results["elkies"] >= 4
+
+
+T = PolynomialRing(QQ, "t").gen()
+NUMBER_FIELDS = {
+    "Q(i)": QuadraticField(-1, "i"),  # units of finite order
+    "Q(sqrt(-23))": QuadraticField(-23, "b"),  # class number 3
+    "Q(sqrt(10))": QuadraticField(10, "c"),  # class number 2 and a unit of infinite order
+    "Q(cbrt(2))": NumberField(T**3 - 2, "d"),  # degree 3, one real and one complex place
+}
+NUMBER_FIELD_CURVES = {
+    "elliptic curve 37a": P2.subscheme(Y**2 * Z + Y * Z**2 - X**3 + X * Z**2),
+    "Fermat quartic": P2.subscheme(X**4 + Y**4 - Z**4),
+    "conic": P2.subscheme(X**2 + Y**2 - 2 * Z**2),
+    "line and conic": P2.subscheme((X - Z) * (X**2 + Y**2 - 3 * Z**2)),
+    "twisted cubic": P3.subscheme([X0 * X2 - X1**2, X1 * X3 - X2**2, X0 * X3 - X1 * X2]),
+    "genus one in P^3": P3.subscheme([X0**2 + X1**2 - X2**2 - X3**2, X0 * X1 - 2 * X2 * X3 + X3**2]),
+    "line in P^3": P3.subscheme([X2 - 2 * X0, X3 + X1]),
+}
+
+
+def relative_height(P):
+    "Return the relative height of a point over a number field, as a real number."
+    coordinates = list(P)
+    K = coordinates[0].parent()
+    R = RealField(100)
+    r1 = K.signature()[0]
+    H = R(1)
+    for k, phi in enumerate(K.places(prec=100)):
+        H *= max(abs(phi(c)) for c in coordinates)**(1 if k < r1 else 2)
+    return H / R(K.ideal(coordinates).norm())
+
+
+@pytest.mark.parametrize("field", NUMBER_FIELDS, ids=list(NUMBER_FIELDS))
+@pytest.mark.parametrize("curve", NUMBER_FIELD_CURVES, ids=list(NUMBER_FIELD_CURVES))
+def test_points_over_number_fields(curve, field):
+    """
+    Over number fields, the p-adic method agrees with the enumeration of Sage, also on rational
+    and reducible curves, which have many points, and on a line in P^3. The enumeration is slow
+    in P^3 (about 20 s for the bound 5 over Q(i)), so the bound is 4 there.
+    """
+    C, K = NUMBER_FIELD_CURVES[curve], NUMBER_FIELDS[field]
+    B = 5 if C.ambient_space().dimension() == 2 else 4
+    points = padic_points(C, B, field=K)
+    assert points == rational_points(C, B, field=K, algorithm="sieve")
+    assert all(relative_height(P) <= B * (1 + 1e-20) for P in points)
+    # the rational points of height h have the relative height h^d
+    rational = [P for P in padic_points(C, int(B**(1 / K.degree()) + 1e-9)) if C(K)(list(P)) in points]
+    assert len(rational) == len([P for P in points if all(c in QQ for c in P)])
+
+
+def test_d10_11_quadratic_points():
+    """
+    The points of X_D10(11) over the fields of the paper: two cusps over Q(sqrt(-11)), of relative
+    height 3, and two points with complex multiplication by the order of discriminant -7 over
+    Q(sqrt(77)), of relative height about 8.9. Over other fields there are no points.
+    """
+    j = D10.j_map()
+    points = D10.rational_points(5, field=QuadraticField(-11, "a"))
+    assert len(points) == 2 and all(j(list(P)) == oo for P in points)
+    assert all(abs(relative_height(P) - 3) < 1e-20 for P in points)
+    points = D10.rational_points(10, field=QuadraticField(77, "a"))
+    assert len(points) == 2 and all(j(list(P)) == -3375 for P in points)
+    for d in (-1, -3, 2):
+        assert D10.rational_points(5, field=QuadraticField(d, "a")) == []
+    # the enumeration of Sage is much too slow in P^5, so it is not compared here
+    K = QuadraticField(-11, "a")
+    assert D10.rational_points(5, field=K, proof=False) == D10.rational_points(5, field=K)
+
+
+def test_field_of_degree_one():
+    "Over a number field of degree one, the points are the rational points."
+    F = NumberField(T - 1, "e")
+    for C in (NUMBER_FIELD_CURVES["elliptic curve 37a"], NUMBER_FIELD_CURVES["twisted cubic"]):
+        for B in (5, 100):
+            assert [list(P) for P in padic_points(C, B, field=F)] == [list(P) for P in padic_points(C, B)]
+
+
+def test_number_fields_wrong_input():
+    "The field must be an absolute number field, and the primes must be prime ideals of degree one."
+    K = NUMBER_FIELDS["Q(i)"]
+    i = K.gen()
+    E = NUMBER_FIELD_CURVES["elliptic curve 37a"]
+    with pytest.raises(NotImplementedError, match="hyperelliptic"):
+        rational_points(HyperellipticCurve(x**5 - x + 1), 5, field=K)
+    with pytest.raises(ValueError, match="'padic' or 'sieve'"):
+        rational_points(E, 5, algorithm="elkies", field=K)
+    for L in (K.extension(T**2 - 2, "w"), RealField(53)):
+        with pytest.raises(ValueError, match="absolute number field"):
+            padic_points(E, 5, field=L)
+    with pytest.raises(ValueError, match="no unramified prime ideal of degree one above 3"):
+        padic_points(E, 5, field=K, primes=[3])
+    with pytest.raises(ValueError, match="not a prime number"):
+        padic_points(E, 5, field=K, primes=[15])
+    for P in (K.ideal(3), K.ideal(1 + i)):
+        with pytest.raises(ValueError, match="not an unramified prime ideal of degree one"):
+            padic_points(E, 5, field=K, primes=[P])
+    with pytest.raises(ValueError, match="distinct"):
+        padic_points(E, 5, field=K, primes=[K.ideal(2 + i), K.ideal(2 + i)])
+    assert padic_points(E, 5, field=K, primes=[K.ideal(2 + i), K.ideal(2 - i)]) == padic_points(E, 5, field=K)
+    assert padic_points(E, QQ(1) / 2, field=K) == []
+
+
+class Vectors(_LatticeSearch):
+    "The search of a lattice without a curve: it collects the vectors, up to multiples."
+
+    def __init__(self):
+        self._subspace_limit = 10**9
+        self.vectors = set()
+
+    def record(self, x):
+        self.vectors.add(primitive(x))
+
+    def line(self, v, y, lo, hi):
+        for c in range(lo, hi + 1):
+            if c or any(y):
+                self.vectors.add(primitive([c * a + b for a, b in zip(v, y)]))
+
+    def subspace(self, basis):
+        return False
+
+
+def primitive(v):
+    "Return the primitive vector with the same direction as v whose first nonzero entry is positive."
+    g = gcd(v)
+    v = [ZZ(a) // g for a in v]
+    return tuple(v) if next(a for a in v if a) > 0 else tuple(-a for a in v)
+
+
+def test_enumeration():
+    """
+    The enumeration of the lattice points, with fixed-point numbers, finds the vectors of norm
+    at most the bound, up to multiples, as a naive search does. The quadratic forms are not
+    reduced, and their entries are as large as 2^40 times those of a random matrix.
+    """
+    rng = Random(2026)
+    tested = 0
+    while tested < 300:
+        m = rng.randint(2, 6)
+        A = matrix(ZZ, m, m, [rng.randint(-9, 9) for _ in range(m * m)])
+        if not A.det():
+            continue
+        scale = 2**rng.randint(0, 40)
+        G = A * A.transpose() * scale
+        bound2 = rng.randint(1, 60) * scale
+        box = [(bound2 * t).floor().isqrt() + 1 for t in G.inverse().diagonal()]
+        if prod(2 * b + 1 for b in box) > 20000:
+            continue
+        g = [[int(t) for t in row] for row in G.rows()]
+        expected = set()
+        for c in product(*[range(-b, b + 1) for b in box]):
+            if any(c) and sum(c[i] * g[i][j] * c[j] for i in range(m) for j in range(m)) <= bound2:
+                expected.add(primitive(c))
+        S = Vectors()
+        S.lattice([list(row) for row in identity_matrix(ZZ, m).rows()], g, bound2)
+        assert S.vectors == expected, (G, bound2)
+        tested += 1
+
+
+def prod(numbers):
+    "Return the product of some integers."
+    result = 1
+    for a in numbers:
+        result *= a
+    return result

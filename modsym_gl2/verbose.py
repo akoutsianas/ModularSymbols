@@ -139,5 +139,9 @@ def plural(n, noun):
         sage: from modsym_gl2.verbose import plural
         sage: plural(1, 'closed point'), plural(3, 'closed point'), plural(0, 'candidate')
         ('1 closed point', '3 closed points', '0 candidates')
+        sage: plural(2, 'residue class')
+        '2 residue classes'
     """
-    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+    if n == 1:
+        return f"{n} {noun}"
+    return f"{n} {noun}es" if noun.endswith(('s', 'x', 'ch', 'sh')) else f"{n} {noun}s"
