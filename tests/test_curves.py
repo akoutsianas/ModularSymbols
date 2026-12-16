@@ -1,16 +1,19 @@
 """
 Tests for the equations of modular curves. The number of points modulo a prime
-number is compared with the trace of the Hecke operator on modular symbols.
+number is compared with the trace of the Hecke operator on modular symbols. The
+plane models are compared with the q-expansions of the cusp forms.
 """
 
 import itertools
+from random import Random
 
 import numpy as np
 import pytest
-from sage.all import GF, QQ, ZZ, Curve, Gamma0, Gamma1, diagonal_matrix, matrix, pari, prime_range, vector
+from sage.all import GF, QQ, ZZ, Curve, Gamma0, Gamma1, NumberField, PolynomialRing, QuadraticField, diagonal_matrix, gcd, matrix, pari, polygen, prime_range, prod, vector
 
 from modsym_gl2.all import (CuspForms, GammaG, Gamma_ns, Gamma_ns_plus, Gamma_S4, Gamma_sp, Gamma_sp_plus,
                             ModularSymbols)
+from modsym_gl2.curve import _base_degree, _vanishing_conditions
 
 
 def number_of_points(X, p):
@@ -235,3 +238,141 @@ def test_not_hyperelliptic(N):
     assert X.ambient_space().base_ring() is QQ
     with pytest.raises(ValueError, match="not hyperelliptic"):
         G.hyperelliptic_model()
+
+
+PLANE_MODELS = [(GammaG(Gamma0(38)), 5), (Gamma_ns(11), 6), (GammaG(Gamma1(17)), 6), (GammaG(Gamma0(51)), 6),
+                (GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]]), 6), (Gamma_ns_plus(17), 7)]
+
+
+@pytest.mark.parametrize("G, degree", PLANE_MODELS, ids=str)
+def test_plane_model(G, degree):
+    """
+    The plane model is birational to the modular curve: its coordinates are cusp
+    forms, and it has the same genus, so the map from the modular curve to the plane
+    model has degree one by the formula of Riemann and Hurwitz.
+    """
+    g = G.genus()
+    X, T = G.plane_model(transformation=True)
+    F, = X.defining_polynomials()
+    assert F.is_homogeneous() and F.degree() == degree
+    assert all(c in ZZ for c in F.coefficients()) and gcd(F.coefficients()) == 1
+    factors = F.factor()
+    assert len(factors) == 1 and factors[0][1] == 1
+    assert Curve(X).genus() == g
+    assert T.rank() == 3
+    # this precision is sufficient for a proof, see modsym_gl2.curve._relations
+    f = T * vector(CuspForms(G, 2).q_expansion_basis(degree*(2*g - 1) + 1))
+    assert F(*f) == 0
+
+
+@pytest.mark.parametrize("G", [GammaG(Gamma0(37)), GammaG(Gamma0(30)), Gamma_ns_plus(16)], ids=str)
+def test_plane_model_hyperelliptic(G):
+    X, T = G.plane_model('u,v,w', transformation=True)
+    C, U = G.hyperelliptic_model(transformation=True)
+    f, h = C.hyperelliptic_polynomials()
+    F, = X.defining_polynomials()
+    u, v, w = F.parent().gens()
+    assert F(u, v, 1) == v**2 + h(u)*v - f(u)
+    assert T == U
+    assert Curve(X).genus() == G.genus()
+
+
+@pytest.mark.parametrize("G", [GammaG(Gamma0(43)), Gamma_ns_plus(13), Gamma_S4(13)], ids=str)
+def test_plane_model_genus_three(G):
+    X, T = G.plane_model(transformation=True)
+    Y, U = G.canonical_model('x,y,z', transformation=True)
+    assert X == Y and T == U
+
+
+def test_plane_model_points():
+    """
+    Plane models from given points: three rational points, a point in a relative number
+    field, and no points at all. The q-expansions have coefficients in the cyclotomic
+    field of order 17, so the relation is only checked with a small precision; see
+    test_plane_model for a proof.
+    """
+    G = Gamma_ns_plus(17)
+    g = G.genus()
+    points = G.rational_points(10)
+    K = QuadraticField(2, 's').extension(polygen(QQ)**2 - 3, 't')
+    f = vector(CuspForms(G, 2).q_expansion_basis(30))
+    for given in (points[:3], [[K(c) for c in points[0]], list(points[1]), list(points[2])], []):
+        X, T = G.plane_model(transformation=True, points=given)
+        F, = X.defining_polynomials()
+        assert F.degree() <= 2*g - 2 - len(given) and Curve(X).genus() == g
+        value = F(*(T * f))
+        assert value == 0 and value.prec() >= 30
+        if len(given) == 3 and given[0] in G.canonical_model():
+            # the projection from the plane through three rational points
+            assert F.degree() == 7
+    with pytest.raises(ValueError, match="on the curve"):
+        G.plane_model(points=[[1, 2, 3, 4, 5, 6]])
+
+
+def rational_normal_curve(rng, n):
+    """
+    Return a random projective transformation A, and the equations of the image of the
+    rational normal curve t -> (1 : t : ... : t^n) under A.
+    """
+    while True:
+        A = matrix(QQ, n + 1, n + 1, [rng.randint(-2, 2) for _ in range((n + 1)**2)])
+        if A.det():
+            break
+    R = PolynomialRing(QQ, 'x', n + 1)
+    y = A.inverse() * vector(R.gens())
+    return A, matrix(R, [list(y[:-1]), list(y[1:])]).minors(2)
+
+
+def test_vanishing_conditions():
+    """
+    The linear form c*x vanishes to order m at the point A*(1, a, ..., a^n) of the
+    curve t -> A*(1, t, ..., t^n), and at its conjugates, if and only if the polynomial
+    sum_i (A^T c)_i t^i is divisible by the m-th power of the minimal polynomial of a.
+    It vanishes to order m at the point A*(0, ..., 0, 1), for t = infinity, if and only
+    if the coefficients of t^n, ..., t^(n - m + 1) are zero.
+    """
+    rng = Random(1)
+    t = polygen(QQ, 't')
+    for _ in range(40):
+        n = rng.randint(3, 5)
+        A, equations = rational_normal_curve(rng, n)
+        r = rng.choice([0, 1, 1, 2, 2, 3])
+        m = rng.randint(1, 3)
+        if r == 0:
+            point = A.column(n)
+            V = matrix(QQ, [[int(i == n - j) for i in range(n + 1)] for j in range(m)]).right_kernel()
+        else:
+            while True:
+                mu = t**r + sum(rng.randint(-3, 3) * t**i for i in range(r))
+                if mu.is_irreducible():
+                    break
+            a = NumberField(mu, 'a').gen() if r > 1 else -mu[0]
+            point = A * vector([a**i for i in range(n + 1)])
+            V = matrix(QQ, [(t**i % mu**m).padded_list(r*m) for i in range(n + 1)]).transpose().right_kernel()
+        conditions = _vanishing_conditions(equations, list(point), m)
+        assert conditions.nrows() == m * max(r, 1)
+        assert conditions.right_kernel() == (V.basis_matrix() * A.inverse()).row_space()
+
+
+def test_base_degree():
+    """
+    The common zeros of linear forms on the curve t -> A*(1, t, ..., t^n) are the
+    common zeros of polynomials of degree at most n, and the point t = infinity if
+    their degrees are smaller than n.
+    """
+    rng = Random(2)
+    t = polygen(QQ, 't')
+    for _ in range(40):
+        n = rng.randint(3, 5)
+        A, equations = rational_normal_curve(rng, n)
+        e = rng.randint(0, n - 1)
+        h = prod(t - rng.randint(-2, 2) for _ in range(e))
+        polynomials = []
+        while len(polynomials) < rng.randint(1, 3):
+            q = sum(rng.randint(-3, 3) * t**i for i in range(rng.randint(0, n - e) + 1))
+            if q:
+                polynomials.append(h * q)
+        expected = gcd(polynomials).degree() + min(n - p.degree() for p in polynomials)
+        x = vector(equations[0].parent().gens())
+        forms = [(A.transpose().inverse() * vector(QQ, p.padded_list(n + 1))) * x for p in polynomials]
+        assert _base_degree(equations[0].parent().ideal(equations), forms) == expected

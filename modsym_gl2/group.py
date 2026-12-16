@@ -1493,6 +1493,43 @@ class GammaG_class(CongruenceSubgroupBase):
         from .curve import hyperelliptic_model
         return hyperelliptic_model(self, transformation)
 
+    def plane_model(self, names='x,y,z', transformation=False, points=None):
+        r"""
+        Return a plane model of the modular curve `X_G`.
+
+        This is a curve in the projective plane that is birational to `X_G`; it is
+        usually singular. For a curve of genus at least four it is the image of the
+        canonical model under a projection from the span of some points of small degree:
+        rational points, cusps and Heegner points. The determinants of `G` must be all
+        units, and the genus must be at least two. See
+        :func:`modsym_gl2.curve.plane_model`.
+
+        INPUT:
+
+        - ``names`` -- string (default: ``'x,y,z'``); the names of the coordinates
+
+        - ``transformation`` -- boolean (default: ``False``); whether to return also
+          the cusp forms that belong to the coordinates
+
+        - ``points`` -- list (default: ``None``); points of the canonical model to
+          project from, see :func:`modsym_gl2.curve.plane_model`
+
+        EXAMPLES:
+
+        The modular curve `X_{D_{10}}(11)` has genus six. Its plane model is a sextic
+        with four nodes::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: X = G.plane_model()
+            sage: F, = X.defining_polynomials(); F.degree()
+            6
+            sage: C = Curve(X); C.genus(), C.singular_subscheme().degree()
+            (6, 4)
+        """
+        from .curve import plane_model
+        return plane_model(self, names, transformation, points)
+
     @cached_method
     def _model(self):
         r"""

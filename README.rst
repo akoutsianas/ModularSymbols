@@ -12,10 +12,10 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G, its holomorphic differentials in the coordinates of
-  these equations, its map to the j-line, the maps X_G → X_H between modular curves, the
-  Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and the quotients of X_G by groups
-  of automorphisms;
+- equations for the modular curve X_G, also plane models, its holomorphic differentials in
+  the coordinates of these equations, its map to the j-line, the maps X_G → X_H between
+  modular curves, the Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and the
+  quotients of X_G by groups of automorphisms;
 
 - Heegner points on X_G, the groups J(𝔽_p), where J is the Jacobian of X_G, divisors
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
@@ -505,6 +505,54 @@ newform 121b and the differential x₀ - 2x₁ of the newform 11a::
     sage: pi = H.map_to(Gamma_sp_plus(11))
     sage: [E(w.vector() * pi.cusp_forms()).polynomial() for w in Gamma_sp_plus(11).holomorphic_differentials().basis()]
     [x0 - x1, -x1]
+
+
+Plane models
+------------
+
+A plane model is a curve in the projective plane that is birational to X_G. It is usually
+singular. If X_G is hyperelliptic, then it is the closure of the hyperelliptic model, and if
+X_G is a plane quartic, then it is the canonical model. Otherwise the genus g is at least
+four. Then three cusp forms project the canonical model, a curve of degree 2g - 2 in
+ℙ^{g-1}, to the plane. If they vanish on a divisor of degree d, then the image has degree at
+most 2g - 2 - d, with equality if the projection is birational. The divisors consist of
+rational points, cusps and Heegner points. For example, X₀(38) has genus four, and the
+projection from a rational cusp gives a quintic::
+
+    sage: X = GammaG(Gamma0(38)).plane_model(); X
+    Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+      x^5 - x^4*y + 2*x^3*y^2 + x^2*y^3 + x*y^4 - x^4*z + 2*x^3*y*z - 3*x^2*y^2*z + x^2*y*z^2 + 4*x*y^2*z^2 - 2*x*y*z^3 - y^2*z^3 + x*z^4 + 2*y*z^4 - z^5
+    sage: Curve(X).genus()
+    4
+
+The curve X_D10(11) of genus six has no rational points, and its plane model is a sextic.
+Its singular points are four nodes, which are conjugate over a field of degree four. With
+the option ``transformation=True`` you also get the cusp forms that belong to the
+coordinates::
+
+    sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+    sage: X, T = G.plane_model(transformation=True)
+    sage: F, = X.defining_polynomials(); F.degree()
+    6
+    sage: C = Curve(X); C.genus(), C.singular_subscheme().degree()
+    (6, 4)
+    sage: f = T * vector(CuspForms(G, 2).q_expansion_basis(70))
+    sage: F(*f)
+    O(q^80)
+
+The option ``points`` chooses the points. The curve X_ns⁺(17) of genus six has seven
+rational points of height at most 10, and the projection from the plane through three of
+them gives a model of degree seven::
+
+    sage: G = Gamma_ns_plus(17)
+    sage: P = G.rational_points(10); len(P)
+    7
+    sage: G.plane_model(points=P[:3]).defining_polynomials()[0].degree()
+    7
+
+Among the projections whose images have the smallest degree, the method returns one whose
+equation has small coefficients. It takes less than a second for X₀(38), and five seconds
+for X_ns⁺(19), of genus eight, whose plane model has degree eight.
 
 
 Heegner points
@@ -1538,7 +1586,7 @@ Files
     Fourier expansions
 
 ``curve.py``
-    equations for modular curves
+    equations for modular curves: canonical, hyperelliptic and plane models
 
 ``j_map.py``
     the map from a modular curve to the j-line
