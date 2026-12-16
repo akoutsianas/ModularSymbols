@@ -1,7 +1,8 @@
 """
 Tests for the equations of modular curves. The number of points modulo a prime
 number is compared with the trace of the Hecke operator on modular symbols. The
-plane models are compared with the q-expansions of the cusp forms.
+plane models are compared with the q-expansions of the cusp forms, and the maps
+between the canonical models and the plane models are composed with each other.
 """
 
 import itertools
@@ -9,11 +10,12 @@ from random import Random
 
 import numpy as np
 import pytest
-from sage.all import GF, QQ, ZZ, Curve, Gamma0, Gamma1, NumberField, PolynomialRing, QuadraticField, diagonal_matrix, gcd, matrix, pari, polygen, prime_range, prod, vector
+from sage.all import AA, GF, QQ, RR, ZZ, Curve, Gamma0, Gamma1, NumberField, PolynomialRing, ProjectiveSpace, QQbar, QuadraticField, Sequence, diagonal_matrix, gcd, matrix, pari, polygen, prime_range, prod, vector
 
 from modsym_gl2.all import (CuspForms, GammaG, Gamma_ns, Gamma_ns_plus, Gamma_S4, Gamma_sp, Gamma_sp_plus,
                             ModularSymbols)
-from modsym_gl2.curve import _base_degree, _vanishing_conditions
+from modsym_gl2.curve import CurveMorphism, _base_degree, _known_points, _vanishing_conditions
+from modsym_gl2.heegner import HeegnerPoints
 
 
 def number_of_points(X, p):
@@ -275,6 +277,8 @@ def test_plane_model_hyperelliptic(G):
     assert F(u, v, 1) == v**2 + h(u)*v - f(u)
     assert T == U
     assert Curve(X).genus() == G.genus()
+    with pytest.raises(ValueError, match="hyperelliptic"):
+        G.plane_model(maps=True)
 
 
 @pytest.mark.parametrize("G", [GammaG(Gamma0(43)), Gamma_ns_plus(13), Gamma_S4(13)], ids=str)
@@ -282,6 +286,9 @@ def test_plane_model_genus_three(G):
     X, T = G.plane_model(transformation=True)
     Y, U = G.canonical_model('x,y,z', transformation=True)
     assert X == Y and T == U
+    X, phi, psi = G.plane_model(maps=True)
+    assert phi.defining_polynomials() == phi.domain().ambient_space().gens()
+    assert psi.defining_polynomials() == X.ambient_space().gens()
 
 
 def test_plane_model_points():
@@ -307,6 +314,65 @@ def test_plane_model_points():
             assert F.degree() == 7
     with pytest.raises(ValueError, match="on the curve"):
         G.plane_model(points=[[1, 2, 3, 4, 5, 6]])
+
+
+@pytest.mark.parametrize("G, degree", PLANE_MODELS, ids=str)
+def test_plane_model_maps(G, degree):
+    """
+    The map from the canonical model to the plane model is the projection by the cusp
+    forms of the coordinates. Its composition with the inverse map is the identity modulo
+    the equations, in both orders. At the rational points and at the cusps of small
+    degree, also at those where the linear forms of the projection vanish, the inverse
+    map gives back the point, unless its image is a singular point of the plane model.
+    """
+    g = G.genus()
+    X, T, phi, psi = G.plane_model(transformation=True, maps=True)
+    C, U = G.canonical_model(transformation=True)
+    assert phi.domain() == C and phi.codomain() is X and psi.domain() is X and psi.codomain() is phi.domain()
+    x = vector(C.ambient_space().gens())
+    u = vector(X.ambient_space().gens())
+    forms = phi.defining_polynomials()
+    L = matrix(QQ, [[f.monomial_coefficient(xi) for xi in x] for f in forms])
+    assert all(f == L.row(j) * x for j, f in enumerate(forms))
+    assert all(c in ZZ for c in L.list()) and gcd(L.list()) == 1
+    assert matrix(QQ, [(L * U).list(), T.list()]).rank() == 1
+    A = psi.defining_polynomials()
+    F, = X.defining_polynomials()
+    assert all(a.is_homogeneous() and a.degree() <= degree - 3 for a in A)
+    coefficients = [c for a in A for c in a.coefficients()]
+    assert all(c in ZZ for c in coefficients) and gcd(coefficients) == 1
+    ideal = C.defining_ideal()
+    B = [a(*forms) for a in A]
+    assert all(ideal.reduce(B[i] * x[j] - B[j] * x[i]) == 0 for i in range(g) for j in range(i + 1, g))
+    D = [f(*A) for f in forms]
+    assert all((D[i] * u[j] - D[j] * u[i]) % F == 0 for i in range(3) for j in range(i + 1, 3))
+    points = [list(P) for P in G.rational_points(5)]
+    points += [c.coordinates() for c in HeegnerPoints(G).cusps() if c.degree() <= 4]
+    for P in points:
+        K = vector(P).base_ring().fraction_field()
+        Q = phi(P)
+        if any(F.derivative(v)(*Q) for v in u):
+            assert psi(Q) == phi.domain()(K)(P)
+
+
+def test_plane_model_maps_points():
+    """
+    The plane model of X_{D_10}(11) is the projection from points of degree two and four.
+    The map to it and its inverse, at these points, which have coordinates in number fields:
+    some of them are centres of the projection. The images are smooth points.
+    """
+    G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+    X, phi, psi = G.plane_model(maps=True)
+    C = phi.domain()
+    F, = X.defining_polynomials()
+    points = _known_points(G, C)
+    assert sorted(Sequence(P, use_sage_types=True).universe().absolute_degree() for P in points) == [2]*5 + [4]*6
+    assert any(all(f(*P) == 0 for f in phi.defining_polynomials()) for P in points)
+    for P in points:
+        K = Sequence(P, use_sage_types=True).universe().fraction_field()
+        Q = phi(P)
+        assert any(F.derivative(v)(*Q) for v in X.ambient_space().gens())
+        assert psi(Q) == C(K)(P)
 
 
 def rational_normal_curve(rng, n):
@@ -376,3 +442,64 @@ def test_base_degree():
         x = vector(equations[0].parent().gens())
         forms = [(A.transpose().inverse() * vector(QQ, p.padded_list(n + 1))) * x for p in polynomials]
         assert _base_degree(equations[0].parent().ideal(equations), forms) == expected
+
+
+def test_curve_morphism():
+    """
+    On the curve t -> A*(1, t, ..., t^n), polynomials p_i(t) of degree at most n are
+    given by linear forms. At a common zero a of the polynomials the linear forms
+    vanish, and the image of the point is given by the values at a of the polynomials
+    p_i/gcd(p_0, p_1, ...). At t = infinity it is given by their coefficients of t^d,
+    where d is the largest of their degrees, if it is smaller than n.
+    """
+    rng = Random(3)
+    t = polygen(QQ, 't')
+    for _ in range(30):
+        n = rng.randint(3, 5)
+        A, equations = rational_normal_curve(rng, n)
+        C = ProjectiveSpace(n, QQ, 'x').subscheme(equations)
+        r = rng.choice([0, 1, 1, 2, 3])
+        e = rng.randint(1, n // max(r, 1))
+        polynomials = []
+        while len(polynomials) < rng.randint(2, 3):
+            q = sum(rng.randint(-3, 3) * t**i for i in range(rng.randint(1, n) if r == 0 else n - r*e + 1))
+            if q:
+                polynomials.append(q)
+        if r == 0:
+            K = QQ
+            point = A.column(n)
+            d = max(p.degree() for p in polynomials)
+            expected = [p[d] for p in polynomials]
+        else:
+            while True:
+                mu = t**r + sum(rng.randint(-3, 3) * t**i for i in range(r))
+                if mu.is_irreducible():
+                    break
+            polynomials = [mu**e * q for q in polynomials]
+            K = NumberField(mu, 'a') if r > 1 else QQ
+            a = K.gen() if r > 1 else -mu[0]
+            point = A * vector([a**i for i in range(n + 1)])
+            h = gcd(polynomials)
+            expected = [(p // h)(a) for p in polynomials]
+        x = vector(C.ambient_space().gens())
+        forms = [(A.transpose().inverse() * vector(QQ, p.padded_list(n + 1))) * x for p in polynomials]
+        f = CurveMorphism(C.Hom(ProjectiveSpace(QQ, len(forms) - 1)), forms)
+        assert all(form(*point) == 0 for form in forms)
+        assert f(list(point)) == f.codomain()(K)(expected)
+    # the map t -> t on the twisted cubic, at a point over a relative number field
+    K = QuadraticField(3, 's').extension(t**2 - 2, 'a')
+    a = K.gen()
+    x = ProjectiveSpace(3, QQ, 'x').gens()
+    C = ProjectiveSpace(3, QQ, 'x').subscheme(matrix([x[:3], x[1:]]).minors(2))
+    f = CurveMorphism(C.Hom(ProjectiveSpace(QQ, 1)), [x[2] - 2*x[0], x[3] - 2*x[1]])
+    assert f([1, a, 2, 2*a]) == f.codomain()(K)([1, a])
+    # a point where the polynomials vanish, with coordinates in fields that are not number fields
+    s = QQbar(2).sqrt()
+    assert f([1, s, 2, 2*s]) == f.codomain()(QQbar)([s/2, 1]) and f([1, -s, 2, -2*s]) == f.codomain()(QQbar)([-s/2, 1])
+    assert f([AA(1), AA(2).sqrt(), 2, 2*AA(2).sqrt()]) == f.codomain()(AA)([AA(2).sqrt()/2, 1])
+    g = CurveMorphism(C.Hom(ProjectiveSpace(QQ, 2)), [x[0], x[1], x[2]])
+    assert g([QQbar(0), 0, 0, 1]) == g.codomain()(QQbar)([0, 0, 1])
+    with pytest.raises(ValueError, match="not exact"):
+        g([RR(0), RR(0), RR(0), RR(1)])
+    # at a point where the polynomials do not vanish, inexact coordinates are fine
+    assert g([RR(1), RR(2), RR(4), RR(8)]) == g.codomain()(RR)([RR(1)/4, RR(1)/2, 1])

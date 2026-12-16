@@ -1493,7 +1493,7 @@ class GammaG_class(CongruenceSubgroupBase):
         from .curve import hyperelliptic_model
         return hyperelliptic_model(self, transformation)
 
-    def plane_model(self, names='x,y,z', transformation=False, points=None):
+    def plane_model(self, names='x,y,z', transformation=False, points=None, maps=False):
         r"""
         Return a plane model of the modular curve `X_G`.
 
@@ -1514,6 +1514,10 @@ class GammaG_class(CongruenceSubgroupBase):
         - ``points`` -- list (default: ``None``); points of the canonical model to
           project from, see :func:`modsym_gl2.curve.plane_model`
 
+        - ``maps`` -- boolean (default: ``False``); whether to return also the birational
+          map from the canonical model to the plane model, given by linear forms, and its
+          inverse; the curve must not be hyperelliptic
+
         EXAMPLES:
 
         The modular curve `X_{D_{10}}(11)` has genus six. Its plane model is a sextic
@@ -1526,9 +1530,16 @@ class GammaG_class(CongruenceSubgroupBase):
             6
             sage: C = Curve(X); C.genus(), C.singular_subscheme().degree()
             (6, 4)
+
+        The map from the canonical model to the plane model, and its inverse, which is given
+        by cubics through the four nodes::
+
+            sage: X, phi, psi = G.plane_model(maps=True)
+            sage: [f.degree() for f in phi.defining_polynomials() + psi.defining_polynomials()]
+            [1, 1, 1, 3, 3, 3, 3, 3, 3]
         """
         from .curve import plane_model
-        return plane_model(self, names, transformation, points)
+        return plane_model(self, names, transformation, points, maps)
 
     @cached_method
     def _model(self):

@@ -12,10 +12,10 @@ modulo N is in G. The package computes
 
 - Fourier expansions of the modular forms and of the cusp forms on Γ_G;
 
-- equations for the modular curve X_G, also plane models, its holomorphic differentials in
-  the coordinates of these equations, its map to the j-line, the maps X_G → X_H between
-  modular curves, the Atkin–Lehner involutions, the degeneracy maps τ ↦ dτ, and the
-  quotients of X_G by groups of automorphisms;
+- equations for the modular curve X_G, also plane models with the birational maps to them,
+  its holomorphic differentials in the coordinates of these equations, its map to the
+  j-line, the maps X_G → X_H between modular curves, the Atkin–Lehner involutions, the
+  degeneracy maps τ ↦ dτ, and the quotients of X_G by groups of automorphisms;
 
 - Heegner points on X_G, the groups J(𝔽_p), where J is the Jacobian of X_G, divisors
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
@@ -553,6 +553,33 @@ them gives a model of degree seven::
 Among the projections whose images have the smallest degree, the method returns one whose
 equation has small coefficients. It takes less than a second for X₀(38), and five seconds
 for X_ns⁺(19), of genus eight, whose plane model has degree eight.
+
+With the option ``maps=True`` you also get the birational map from the canonical model to
+the plane model, and its inverse. The map is given by three linear forms. At the points
+where they all vanish, the centres of the projection, its value is the limit of its values
+at the nearby points, which we compute with a local parametrization. The inverse is given
+by adjoint curves of degree n - 3, where n is the degree of the plane model. They pass
+through its singular points, so the inverse can only be applied at the smooth points. For
+example, the first of the four rational cusps of X₀(38) is the centre of the projection to
+the quintic, and the inverse map gives back all four cusps::
+
+    sage: G = GammaG(Gamma0(38))
+    sage: X, phi, psi = G.plane_model(maps=True)
+    sage: phi.defining_polynomials()
+    (x1 + x2, -x0 + x1, x1 + x2 - x3)
+    sage: psi.defining_polynomials()
+    (y^2 - y*z + z^2, x*y + z^2, x^2 - 2*x*y + x*z - z^2, x^2 - x*y + y*z - z^2)
+    sage: P = G.rational_points(5); P
+    [(-1 : -1 : 1 : 0), (1 : 0 : 0 : 0), (1 : 0 : 1 : 0), (1 : 1 : 1 : 0)]
+    sage: [phi(Q) for Q in P]
+    [(0 : 1 : 1), (0 : 1 : 0), (1 : -1 : 1), (1 : 0 : 1)]
+    sage: [psi(phi(Q)) == Q for Q in P]
+    [True, True, True, True]
+
+Not every point can be recovered. For example, two of the four rational cusps of X₀(51)
+are mapped to singular points of its plane sextic, and there the inverse map is not
+defined; it raises an error. The inverse takes little time on top of the plane model: 0.3
+seconds for X_ns⁺(19), whose plane model takes five seconds.
 
 
 Heegner points

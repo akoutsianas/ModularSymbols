@@ -78,11 +78,12 @@ A modular curve of genus two, and a hyperelliptic modular curve of genus three::
 # ****************************************************************************
 
 from copy import copy
+from functools import reduce
 from itertools import combinations
 from math import log
 from random import Random
 
-from sage.arith.misc import binomial
+from sage.arith.misc import binomial, gcd
 from sage.combinat.integer_vector import IntegerVectors
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
@@ -96,7 +97,10 @@ from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.power_series_ring import PowerSeriesRing
 from sage.rings.rational_field import QQ
 from sage.schemes.hyperelliptic_curves.constructor import HyperellipticCurve
+from sage.schemes.projective.projective_morphism import SchemeMorphism_polynomial_projective_subscheme_field
+from sage.schemes.projective.projective_point import SchemeMorphism_point_projective_ring
 from sage.schemes.projective.projective_space import ProjectiveSpace
+from sage.schemes.projective.projective_subscheme import AlgebraicScheme_subscheme_projective
 from sage.structure.sequence import Sequence
 
 from .modular_forms import CuspForms
@@ -825,7 +829,7 @@ def _model(S, U, primes=()):
     return _hyperelliptic_model(S, U)
 
 
-def plane_model(group, names='x,y,z', transformation=False, points=None):
+def plane_model(group, names='x,y,z', transformation=False, points=None, maps=False):
     r"""
     Return a plane model of the modular curve `X_G`.
 
@@ -851,11 +855,20 @@ def plane_model(group, names='x,y,z', transformation=False, points=None):
       most :data:`PLANE_DISCRIMINANTS` are used, see :func:`_known_points`. The points are
       only used if the genus `g` is at least four and `X_G` is not hyperelliptic.
 
+    - ``maps`` -- boolean (default: ``False``); whether to return the birational map from the
+      canonical model of `X_G` to the plane model, and its inverse; `X_G` must not be
+      hyperelliptic
+
     OUTPUT: a subscheme of the projective plane over `\QQ`, defined by one homogeneous
-    polynomial with integral coefficients; if ``transformation`` is ``True``, also a rational
-    matrix with three rows; its row number `i` contains the coefficients of the cusp form
-    that belongs to the coordinate number `i`, with respect to the basis given by
-    :meth:`~modsym_gl2.modular_forms.ModularFormsSpace_gammaG.q_expansion_basis`
+    polynomial with integral coefficients, of degree `n`; if ``transformation`` is ``True``,
+    also a rational matrix with three rows; its row number `i` contains the coefficients of
+    the cusp form that belongs to the coordinate number `i`, with respect to the basis given by
+    :meth:`~modsym_gl2.modular_forms.ModularFormsSpace_gammaG.q_expansion_basis`; if ``maps``
+    is ``True``, also two maps of type :class:`CurveMorphism`: the map from the canonical
+    model, see :func:`canonical_model`, to the plane model, given by linear forms, and its
+    inverse, given by polynomials of degree at most `n - 3`. The first map can be applied at
+    all points of the canonical model, and the second one at all smooth points of the plane
+    model.
 
     If `X_G` is hyperelliptic, then the plane model is the closure of the curve `y^2 + h(x)
     y = f(x)` of :func:`hyperelliptic_model`, and the matrix is the one of this function.
@@ -881,6 +894,9 @@ def plane_model(group, names='x,y,z', transformation=False, points=None):
     :data:`PLANE_IMAGES` whose cusp forms have small coefficients, and we return the image
     with the smallest coefficients, after a transformation by :func:`_reduced_ternary_form`.
     If none of these projections is birational, then we try random projections.
+
+    The inverse of the projection is given by adjoint curves of degree `n - 3`, see
+    :func:`_inverse_projection`.
 
     EXAMPLES:
 
@@ -912,6 +928,34 @@ def plane_model(group, names='x,y,z', transformation=False, points=None):
         sage: plane_model(Gamma_ns(11)).defining_polynomials()[0].degree()
         6
 
+    The birational map from the canonical model of `X_0(38)` to the plane model, and its
+    inverse::
+
+        sage: X, phi, psi = plane_model(GammaG(Gamma0(38)), maps=True)
+        sage: C = phi.domain(); C == GammaG(Gamma0(38)).canonical_model(), phi.codomain() is X
+        (True, True)
+        sage: phi.defining_polynomials()
+        (x1 + x2, -x0 + x1, x1 + x2 - x3)
+        sage: psi.defining_polynomials()
+        (y^2 - y*z + z^2, x*y + z^2, x^2 - 2*x*y + x*z - z^2, x^2 - x*y + y*z - z^2)
+
+    The rational points of `X_0(38)` are its four rational cusps. The first one is the centre
+    of the projection: the linear forms vanish there, and its image is the limit of the
+    images of the nearby points. The inverse map is not defined at the two nodes of the
+    quintic, which are conjugate over `\QQ(\sqrt{-3})`::
+
+        sage: P = GammaG(Gamma0(38)).rational_points(5); P
+        [(-1 : -1 : 1 : 0), (1 : 0 : 0 : 0), (1 : 0 : 1 : 0), (1 : 1 : 1 : 0)]
+        sage: [phi(Q) for Q in P]
+        [(0 : 1 : 1), (0 : 1 : 0), (1 : -1 : 1), (1 : 0 : 1)]
+        sage: [psi(phi(Q)) == Q for Q in P]
+        [True, True, True, True]
+        sage: K.<w> = QuadraticField(-3)
+        sage: psi([(w - 1)/2, (w + 1)/2, 1])
+        Traceback (most recent call last):
+        ...
+        ValueError: the polynomials of the map vanish at the singular point (1/2*w - 1/2 : 1/2*w + 1/2 : 1)
+
     A hyperelliptic curve of genus two, and a plane quartic::
 
         sage: plane_model(GammaG(Gamma0(37)))
@@ -926,28 +970,52 @@ def plane_model(group, names='x,y,z', transformation=False, points=None):
         Traceback (most recent call last):
         ...
         ValueError: the genus of the modular curve must be at least 2, it is 1
+        sage: plane_model(GammaG(Gamma0(37)), maps=True)
+        Traceback (most recent call last):
+        ...
+        ValueError: the modular curve is hyperelliptic
+        sage: X, T, phi, psi = plane_model(Gamma_ns_plus(13), transformation=True, maps=True)
+        sage: phi.defining_polynomials(), psi.defining_polynomials()
+        ((x0, x1, x2), (x, y, z))
     """
     from .heegner import ClosedPoint
     S, g = _cusp_forms(group)
     if g < 2:
         raise ValueError(f"the genus of the modular curve must be at least 2, it is {g}")
-    X, T = group._model()
+    C, T = group._model()
+    hyperelliptic = hasattr(C, 'hyperelliptic_polynomials')
+    if maps and hyperelliptic:
+        raise ValueError("the modular curve is hyperelliptic")
     P = ProjectiveSpace(2, QQ, names)
     x, y, z = P.gens()
-    if hasattr(X, 'hyperelliptic_polynomials'):
-        f, h = X.hyperelliptic_polynomials()
+    if hyperelliptic:
+        f, h = C.hyperelliptic_polynomials()
         F = (y**2 + h(x)*y - f(x)).homogenize(z)
     elif g == 3:
-        F = X.defining_polynomials()[0](x, y, z)
+        F = C.defining_polynomials()[0](x, y, z)
+        forward, inverse = list(C.ambient_space().gens()), [x, y, z]
     else:
         if points is None:
-            points = _known_points(group, X)
+            points = _known_points(group, C)
         points = [Q.coordinates() if isinstance(Q, ClosedPoint) else list(Q) for Q in points]
-        F, T = _plane_model(S, X, T, points)
+        F, M = _plane_model(S, C, T, points)
+        M = M.change_ring(ZZ)
+        if maps:
+            # the coordinates of the plane model are linear forms in those of the canonical model
+            L = M * T.inverse()
+            L = L * L.denominator()
+            L = (L / gcd(L.list())).change_ring(ZZ)
+            forward = list(L * vector(C.ambient_space().gens()))
+            inverse = [a(x, y, z) for a in _inverse_projection(S, T.change_ring(ZZ), M, F)]
         F = F(x, y, z)
-        T = T.change_ring(QQ)
+        T = M.change_ring(QQ)
     X = P.subscheme([F])
-    return (X, T) if transformation else X
+    result = [X]
+    if transformation:
+        result.append(T)
+    if maps:
+        result += [CurveMorphism(C.Hom(X), forward), CurveMorphism(X.Hom(C), inverse)]
+    return result[0] if len(result) == 1 else tuple(result)
 
 
 def _known_points(group, X):
@@ -1186,8 +1254,9 @@ def _vanishing_conditions(equations, point, m):
 
     ALGORITHM:
 
-    Newton's method gives the power series of a local parametrization of `C` at the point,
-    in the affine coordinates of a chart, with one of them as the parameter.
+    The linear form vanishes to order ``m`` if and only if the coefficients of `t^0, \ldots,
+    t^{m-1}` of its value at a local parametrization of `C`, see
+    :func:`_local_parametrization`, are zero.
 
     EXAMPLES:
 
@@ -1220,6 +1289,63 @@ def _vanishing_conditions(equations, point, m):
         ...
         ValueError: the point must be on the curve
     """
+    gamma = _local_parametrization(equations, point, m)
+    K = gamma[0].base_ring()
+    result = []
+    for s in range(m):
+        c = [K(f.padded_list(m)[s]) for f in gamma]
+        if K is QQ:
+            result.append(c)
+        else:
+            result += [[a.list()[b] for a in c] for b in range(K.absolute_degree())]
+    return matrix(QQ, result)
+
+
+def _local_parametrization(equations, point, m):
+    r"""
+    Return a local parametrization of a curve at a smooth point.
+
+    INPUT:
+
+    - ``equations`` -- list of homogeneous polynomials over `\QQ` in `n + 1` variables,
+      which define a curve `C` in `\mathbb{P}^n`
+
+    - ``point`` -- list of the coordinates of a point of `C`, in `\QQ` or in an absolute
+      number field `K`, at which `C` is smooth
+
+    - ``m`` -- positive integer
+
+    OUTPUT: a list of `n + 1` power series in `t` over `K`, with precision at least ``m``;
+    they are the coordinates of a map `t \mapsto \gamma(t)` that is an isomorphism from a
+    neighbourhood of `t = 0` to a neighbourhood of the point on `C`. The last coordinate of
+    the point that is not zero is one in `\gamma(t)`, and one of the other coordinates is its
+    value at the point plus `t`.
+
+    ALGORITHM:
+
+    Newton's method with the Jacobian matrix at the point. Each step makes the residuals
+    divisible by a higher power of `t`.
+
+    EXAMPLES:
+
+    The conic `xz = y^2` near `(1 : 1 : 1)`, where `y = \sqrt{x}`::
+
+        sage: from modsym_gl2.curve import _local_parametrization
+        sage: R.<x, y, z> = QQ[]
+        sage: _local_parametrization([x*z - y^2], [1, 1, 1], 4)
+        [1 + t, 1 + 1/2*t - 1/8*t^2 + 1/16*t^3 + O(t^4), 1]
+
+    TESTS::
+
+        sage: _local_parametrization([x*z - y^2, x - y], [0, 0, 1], 1)
+        Traceback (most recent call last):
+        ...
+        ValueError: the curve must be smooth at the point
+        sage: _local_parametrization([x*z - y^2], [1, 1, 2], 1)
+        Traceback (most recent call last):
+        ...
+        ValueError: the point must be on the curve
+    """
     K = Sequence(point, use_sage_types=True).universe().fraction_field()
     R = equations[0].parent()
     n = R.ngens() - 1
@@ -1241,7 +1367,6 @@ def _vanishing_conditions(equations, point, m):
     y[j] += L.gen()
     gamma = [L.one()] * (n + 1)
     for _ in range(m):
-        # each step makes the residuals divisible by a higher power of t
         for a, i in enumerate(others):
             gamma[i] = y[a]
         correction = inverse * vector(L, [equations[r](*gamma) for r in rows])
@@ -1249,14 +1374,287 @@ def _vanishing_conditions(equations, point, m):
             y[i] = (y[i] - correction[a]).add_bigoh(m)
     for a, i in enumerate(others):
         gamma[i] = y[a]
-    result = []
-    for s in range(m):
-        c = [K(f.padded_list(m)[s]) for f in gamma]
-        if K is QQ:
-            result.append(c)
+    return gamma
+
+
+def _inverse_projection(S, T, M, F):
+    r"""
+    Return the inverse of a birational projection of a canonical model to the plane.
+
+    INPUT:
+
+    - ``S`` -- the space of cusp forms of weight two on `\Gamma_G`, of dimension `g`; it must
+      be defined over `\QQ`
+
+    - ``T`` -- integral matrix of size `g \times g`; its rows define the cusp forms `x_0,
+      \ldots, x_{g-1}` that are the coordinates of the canonical model, see
+      :func:`canonical_model`
+
+    - ``M`` -- integral matrix with three rows and `g` columns; its rows define cusp forms
+      `u_0, u_1, u_2`
+
+    - ``F`` -- a homogeneous polynomial in three variables `x, y, z` over `\QQ`, of degree
+      `n`, such that `F(u_0, u_1, u_2) = 0` and the map `(u_0 : u_1 : u_2)` from the canonical
+      model to the curve `F = 0` is birational
+
+    OUTPUT: a list of `g` homogeneous polynomials `A_0, \ldots, A_{g-1}` in the variables of
+    ``F``, of degree at most `n - 3`, with integral coefficients without a common divisor,
+    such that `(A_0(u) : \cdots : A_{g-1}(u)) = (x_0 : \cdots : x_{g-1})`
+
+    ALGORITHM:
+
+    Let `\theta = q \, d/dq`. The vector of the partial derivatives of `F` at `u` is
+    orthogonal to `u` and to `\theta u`, because `F` is homogeneous and `F(u) = 0`. So
+    `F_y(u)` is a multiple of `W = u_2 \theta u_0 - u_0 \theta u_2`. The holomorphic
+    differentials of the curve `F = 0` are the forms `A(u) W/F_y(u) \cdot dq/q`, where `A`
+    runs through the adjoint polynomials of degree `n - 3`. So there are unique polynomials
+    `A_i` of degree `n - 3` such that
+
+    .. MATH::
+
+        x_i F_y(u) = A_i(u) W.
+
+    Both sides are modular forms of weight `2n`, which define sections of the `n`-th power
+    of the canonical sheaf. As in :func:`_relations`, they are equal if their coefficients
+    of `q_h^0, \ldots, q_h^{n (2g - 1)}` are equal. These are linear equations for the
+    coefficients of `A_i`; we solve them modulo a prime number, and check the solution on
+    all equations. The solution is unique, because no polynomial of degree `n - 3` vanishes
+    at `u`, except zero. Finally we divide the polynomials `A_i` by their greatest common
+    divisor.
+
+    EXAMPLES:
+
+    The inverse of the projection of the canonical model of `X_0(38)` to a quintic is given by
+    conics::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.curve import _cusp_forms, _inverse_projection
+        sage: G = GammaG(Gamma0(38))
+        sage: S, g = _cusp_forms(G)
+        sage: C, T = G._model()
+        sage: X, M = G.plane_model(transformation=True)
+        sage: F, = X.defining_polynomials()
+        sage: A = _inverse_projection(S, T.change_ring(ZZ), M.change_ring(ZZ), F); A
+        [y^2 - y*z + z^2, x*y + z^2, x^2 - 2*x*y + x*z - z^2, x^2 - x*y + y*z - z^2]
+
+    The composition with the projection is the identity of the canonical model::
+
+        sage: x = vector(C.ambient_space().gens())
+        sage: B = [a(*((M * T.inverse()) * x)) for a in A]
+        sage: I = C.defining_ideal()
+        sage: all(I.reduce(B[i] * x[j] - B[j] * x[i]) == 0 for i in range(g) for j in range(g))
+        True
+
+    The canonical model of `X_{\mathrm{ns}}(11)` lies on a quadric surface, and its plane model
+    is the projection from a point of this quadric. So the two lines of the quadric through
+    this point give two triple points of the plane sextic, which are conjugate over
+    `\QQ(\sqrt{-3})`. The adjoint cubics contain the line `y = 0` through them, so the inverse
+    is given by conics::
+
+        sage: X, phi, psi = Gamma_ns(11).plane_model(maps=True)
+        sage: Curve(X).singular_subscheme().defining_ideal().radical()
+        Ideal (y, x^2 - x*z + z^2) of Multivariate Polynomial Ring in x, y, z over Rational Field
+        sage: psi.defining_polynomials()
+        (x*y - y*z, x*y + y^2, y*z, -x^2 - x*y + x*z + y*z - z^2)
+    """
+    g = S.dimension()
+    n = F.degree()
+    R = F.parent()
+    prec = n*(2*g - 1) + 1
+    B, N = _integral_basis(S, prec)
+    U = M * B
+    products = PowerSeriesProducts(U, N)
+    phi = U.ncols() // prec
+
+    def derivative(row):
+        # the coefficient of q_h^k is given by the entries number k phi, ..., k phi + phi - 1
+        return products._pack([c * (j // phi) for j, c in enumerate(row)])
+
+    u0, u2 = products._pack(U.row(0).list()), products._pack(U.row(2).list())
+    W = products._multiply(u2, derivative(U.row(0))) - products._multiply(u0, derivative(U.row(2)))
+    Fy = F.derivative(R.gen(1))
+    Fy *= Fy.denominator()
+    higher = products._products(n - 1)
+    Fy = sum(ZZ(c) * higher[tuple(e)] for e, c in Fy.dict().items())
+    rhs = matrix(ZZ, [products._unpack(products._multiply(products._pack(row.list()), Fy)) for row in (T * B).rows()])
+    monomials = products.monomials(n - 3)
+    lower = products._products(n - 3)
+    lhs = matrix(ZZ, [products._unpack(products._multiply(lower[e], W)) for e in monomials])
+    p = PRIME
+    for _ in range(10):
+        # columns in which the rows of lhs are linearly independent
+        columns = lhs.change_ring(GF(p)).pivots()
+        if len(columns) == lhs.nrows():
+            break
+        p = p.previous_prime()
+    else:
+        raise ArithmeticError("the products of the cusp forms are linearly dependent")
+    solution = rhs.matrix_from_columns(columns) * lhs.matrix_from_columns(columns).inverse()
+    if solution * lhs != rhs:
+        raise ArithmeticError("the projection is not birational")
+    terms = [R.monomial(*e) for e in monomials]
+    A = [R.sum(c * t for c, t in zip(row, terms)) for row in solution.rows()]
+    h = reduce(gcd, A)
+    return _primitive([a // h for a in A])
+
+
+def _primitive(polynomials):
+    r"""
+    Return polynomials over `\QQ`, multiplied by the same rational number such that their
+    coefficients are integers without a common divisor, and the leading coefficient of the
+    first one is positive.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _primitive
+        sage: R.<x, y> = QQ[]
+        sage: _primitive([-x/2 + y/3, x/4])
+        [6*x - 4*y, -3*x]
+    """
+    c = [a for f in polynomials for a in f.coefficients()]
+    d = reduce(lambda a, b: a.lcm(b), (a.denominator() for a in c), ZZ.one())
+    d /= gcd([a * d for a in c])
+    if polynomials[0].lc() < 0:
+        d = -d
+    return [f * d for f in polynomials]
+
+
+class CurveMorphism(SchemeMorphism_polynomial_projective_subscheme_field):
+    r"""
+    A rational map from a projective curve over `\QQ`, given by polynomials.
+
+    INPUT:
+
+    - ``parent`` -- the set of maps from a curve, a subscheme of a projective space over
+      `\QQ`, to a subscheme of a projective space over `\QQ`
+
+    - ``polys`` -- list of homogeneous polynomials of the same degree in the coordinates of
+      the curve
+
+    This class differs from Sage's class of such maps only in the evaluation at points. If
+    all the polynomials vanish at a point at which the curve is smooth, then the image of
+    the point is the limit of the images of the nearby points. We compute it with a local
+    parametrization `\gamma` of the curve at the point, see :func:`_local_parametrization`:
+    if `t^v` is the highest power of `t` that divides all the power series `f_i(\gamma(t))`,
+    then their coefficients of `t^v` are the coordinates of the image. Sage computes
+    instead all representatives of the map, see :meth:`representatives`, which takes very
+    long for curves in projective spaces of higher dimension.
+
+    EXAMPLES:
+
+    The projection of the twisted cubic from its point `(0 : 0 : 0 : 1)`::
+
+        sage: from modsym_gl2.curve import CurveMorphism
+        sage: P3.<x0, x1, x2, x3> = ProjectiveSpace(QQ, 3)
+        sage: C = P3.subscheme([x0*x2 - x1^2, x1*x3 - x2^2, x0*x3 - x1*x2])
+        sage: P2.<u, v, w> = ProjectiveSpace(QQ, 2)
+        sage: D = P2.subscheme([u*w - v^2])
+        sage: f = CurveMorphism(C.Hom(D), [x0, x1, x2]); f
+        Scheme morphism:
+          From: Closed subscheme of Projective Space of dimension 3 over Rational Field defined by:
+          -x1^2 + x0*x2,
+          -x2^2 + x1*x3,
+          -x1*x2 + x0*x3
+          To:   Closed subscheme of Projective Space of dimension 2 over Rational Field defined by:
+          -v^2 + u*w
+          Defn: Defined on coordinates by sending (x0 : x1 : x2 : x3) to
+                (x0 : x1 : x2)
+        sage: f(C([1, 2, 4, 8])), f(C([0, 0, 0, 1])), f([0, 0, 0, 1])
+        ((1/4 : 1/2 : 1), (0 : 0 : 1), (0 : 0 : 1))
+
+    The map `(s^3 : s^2 t : s t^2 : t^3) \mapsto (s : t)` from the twisted cubic to the
+    projective line, given by polynomials that vanish at the two points with `t^2 = 2 s^2`::
+
+        sage: P1 = ProjectiveSpace(QQ, 1)
+        sage: h = CurveMorphism(C.Hom(P1), [x2 - 2*x0, x3 - 2*x1])
+        sage: K.<a> = QuadraticField(2)
+        sage: h(C(K)([1, a, 2, 2*a])), h([1, 3, 9, 27])
+        ((1/2*a : 1), (1/3 : 1))
+
+    The coordinates of a point where the polynomials vanish can be in any exact field, but
+    not in a field of real or complex numbers with finite precision::
+
+        sage: s = QQbar(2).sqrt()
+        sage: h([1, s, 2, 2*s])
+        (0.7071067811865475? : 1)
+        sage: f([RR(0), RR(0), RR(0), RR(1)])
+        Traceback (most recent call last):
+        ...
+        ValueError: the polynomials of the map vanish at this point, and its coordinates are not exact
+
+    TESTS::
+
+        sage: Y = P2.subscheme([v^2*w - u^3])
+        sage: CurveMorphism(Y.Hom(P1), [u, v])(Y([0, 0, 1]))
+        Traceback (most recent call last):
+        ...
+        ValueError: the polynomials of the map vanish at the singular point (0 : 0 : 1)
+        sage: CurveMorphism(Y.Hom(P1), [u^3, v^2*w])([0, 0, 1])
+        Traceback (most recent call last):
+        ...
+        ValueError: the polynomials of the map vanish at the singular point (0 : 0 : 1)
+    """
+    def __call__(self, x, check=True):
+        r"""
+        Return the image of a point.
+
+        INPUT:
+
+        - ``x`` -- a point of the domain, or the list of its coordinates in `\QQ`, in a number
+          field, or in another exact field such as `\overline{\QQ}`; if the polynomials of the
+          map vanish at the point, then its coordinates must be exact
+
+        - ``check`` -- boolean (default: ``True``); it is ignored
+
+        EXAMPLES:
+
+        The projection of a circle from one of its points::
+
+            sage: from modsym_gl2.curve import CurveMorphism
+            sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: C = P2.subscheme([x^2 + y^2 - z^2])
+            sage: f = CurveMorphism(C.Hom(ProjectiveSpace(QQ, 1)), [x - z, y])
+            sage: f([1, 0, 1]), f([3/5, 4/5, 1])
+            ((0 : 1), (-1/2 : 1))
+        """
+        if isinstance(x, AlgebraicScheme_subscheme_projective):
+            # Sage computes the images of subschemes
+            return x._forward_image(self)
+        if isinstance(x, SchemeMorphism_point_projective_ring):
+            K = x.domain().coordinate_ring()
         else:
-            result += [[a.list()[b] for a in c] for b in range(K.absolute_degree())]
-    return matrix(QQ, result)
+            K = Sequence(x, use_sage_types=True).universe().fraction_field()
+        X = self.domain()
+        P = X(K)(list(x))
+        coordinates = list(P)
+        polynomials = self.defining_polynomials()
+        values = [f(*coordinates) for f in polynomials]
+        if any(values):
+            return self.codomain()(K)(values)
+        if not K.is_exact():
+            raise ValueError("the polynomials of the map vanish at this point, and its coordinates are not exact")
+        if K is not QQ and hasattr(K, 'is_absolute') and not K.is_absolute():
+            back, to_absolute = K.absolute_field('a').structure()
+            point = [to_absolute(a) for a in coordinates]
+        else:
+            point, back = coordinates, K
+        # the order of vanishing is at most an intersection number of the curve and a hypersurface
+        bound = polynomials[0].degree() * X.degree()
+        m = 2
+        while True:
+            try:
+                gamma = _local_parametrization(X.defining_polynomials(), point, m)
+            except ValueError as error:
+                if "smooth" not in str(error):
+                    raise
+                raise ValueError(f"the polynomials of the map vanish at the singular point {P}") from None
+            series = [f(*gamma) for f in polynomials]
+            v = min(f.valuation() for f in series)
+            if v < m:
+                return self.codomain()(K)([back(f[v]) for f in series])
+            if m > bound:
+                raise ValueError("the polynomials of the map vanish on the curve")
+            m *= 2
 
 
 @quiet
