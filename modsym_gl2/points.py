@@ -32,11 +32,9 @@ points:
   `B^{2/n}`, too; Elkies proved that the exponent `2/n` is the best possible. It is slower than
   the `p`-adic method by a constant factor, and it serves as an independent check.
 
-The curve can be reducible. The `p`-adic method needs a curve that has no component in a
-hyperplane `x_1 = a x_0`, and the method of Elkies needs a reduced curve whose real points are
-smooth, except for isolated points: two real branches that cross are not allowed. Otherwise, they
-raise an error, and a change of coordinates, or the algorithm ``'sieve'`` that has no conditions,
-helps.
+The curve can be reducible and singular. The `p`-adic method accepts every curve, and the method
+of Elkies every reduced curve: it enumerates the points near the real singular points directly,
+in small boxes.
 
 The function ``sieve`` of Sage [Hut2015]_, which ``X.rational_points(bound=B)`` uses for
 subschemes of a projective space, reduces the points modulo prime numbers whose product is about
@@ -114,7 +112,7 @@ REFERENCES:
 
 from functools import cached_property
 from itertools import combinations, product
-from math import comb, exp, factorial, floor, gamma, isqrt, lgamma, log, log2, pi, sqrt
+from math import comb, exp, floor, gamma, isqrt, lgamma, log, log2, pi, sqrt
 from random import Random
 
 import gmpy2
@@ -141,7 +139,6 @@ from sage.rings.real_mpfi import RealIntervalField
 from sage.rings.real_mpfr import RealField
 from sage.schemes.projective.projective_space import ProjectiveSpace, ProjectiveSpace_ring
 
-from .jacobian import closed_points
 from .verbose import plural, quiet
 
 # If the parameter of a line runs through more values than this, then its points on the curve
@@ -165,10 +162,6 @@ AUXILIARY_SIZE = 2**30
 # singular points are used.
 PRIME_TRIES = 3
 
-# The number of prime numbers that are skipped, because the intersections of the curve with the
-# hyperplanes x_1 = a x_0 are not finite modulo them, before the search gives up.
-PRIME_FAILURES = 10
-
 # The degree of the polynomials that approximate the real points of a curve in a tube.
 TUBE_DEGREE = 40
 
@@ -182,10 +175,17 @@ PROJECTION_TRIES = 200
 # equations if they are not finite.
 CRITICAL_TRIES = 4
 
-# If the curve in `\mathbb{P}^n` has more equations than this, then the critical points of the
-# projection are computed with random combinations of the equations, instead of all subsets of
-# n - 1 of them.
-CRITICAL_SUBSETS = 300
+# If the equations of the curve in `\mathbb{P}^n` have more subsets of n - 1 of them than this, then
+# the critical points of the projection are computed with two families of random combinations of
+# the equations, instead of all subsets, which is faster.
+CRITICAL_SUBSETS = 20
+
+# If the matrix of the derivatives of the equations has more minors of size n - 1 than this,
+# then the singular points are computed with random combinations of the equations.
+SINGULAR_MINORS = 300
+
+# The expected number of lattice vectors in the cone over a box around a real singular point.
+BOX_VOLUME = 2**12
 
 
 def rational_points(X, bound, algorithm=None, field=None, **kwds):
@@ -372,8 +372,7 @@ def padic_points(X, bound, primes=None, precision=None, field=None, proof=None):
 
     INPUT:
 
-    - ``X`` -- a curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`, that has no
-      component in a hyperplane `x_1 = a x_0`
+    - ``X`` -- a curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`
 
     - ``bound`` -- integer; for points over a number field, a rational number, the bound for the
       relative height
@@ -445,8 +444,9 @@ def padic_points(X, bound, primes=None, precision=None, field=None, proof=None):
 
     By default we use one prime number if `N` is less than `30`, and two or three of about the
     same size otherwise; we skip the prime numbers modulo which the curve has a singular point
-    with coordinates in `\GF{p}`, or modulo which the hyperplane sections `x_1 = a x_0` are not
-    finite. If there is no point modulo some prime number, then there is no rational point.
+    with coordinates in `\GF{p}`. If there is no point modulo some prime number, then there is
+    no rational point. The points modulo `p` are enumerated in linear subspaces, see
+    :func:`_points_mod_p`; the curve may have components in them, also modulo `p`.
 
     **Points over number fields.** Let `K` be a number field of degree `d`. The relative height
     of a point `P = (x_0 : \cdots : x_n)` of `\mathbb{P}^n(K)` is
@@ -567,21 +567,15 @@ def padic_points(X, bound, primes=None, precision=None, field=None, proof=None):
         ...
         ValueError: the scheme must be a curve
 
-    A curve with a component in a hyperplane `x_1 = a x_0` is not accepted, because the points
-    modulo `p` cannot be enumerated; a change of the coordinates helps. The same error is raised
-    if a prime number that is given has this property::
+    The curve may have components in the hyperplanes `x_1 = a x_0`, which are used to enumerate
+    the points modulo `p`, such as the line `x = y` here. Modulo `17` the curve `x^4 + y^4 = 17
+    z^4` consists of four lines `y = a x`::
 
-        sage: padic_points(P.subscheme((x - y)*(x^2 + y^2 - 3*z^2)), 10)
-        Traceback (most recent call last):
-        ...
-        ValueError: the intersections of the curve with the hyperplanes x_1 = a x_0 are not finite modulo any...
-        sage: Y = P.subscheme((x - z)*(x^2 + y^2 - 3*z^2))
-        sage: padic_points(Y, 10) == sieve(Y, 10)
+        sage: Y = P.subscheme((x - y)*(x^2 + y^2 - 3*z^2))
+        sage: points = padic_points(Y, 10); len(points), points == sieve(Y, 10)
+        (128, True)
+        sage: padic_points(X, 10, primes=[17]) == padic_points(X, 10)
         True
-        sage: padic_points(P.subscheme(x^4 + y^4 - 17*z^4), 10, primes=[17])
-        Traceback (most recent call last):
-        ...
-        ValueError: the intersections of the curve with the hyperplanes x_1 = a x_0 are not finite modulo 17
 
     Over number fields, the result is the same as that of the enumeration of Sage, also for
     the class numbers `3` and `2` of `\QQ(\sqrt{-23})` and `\QQ(\sqrt{10})`, and for a field of
@@ -668,8 +662,7 @@ def elkies_points(X, bound, volume=8):
 
     INPUT:
 
-    - ``X`` -- a reduced curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`, whose
-      real points are smooth, except for isolated real points
+    - ``X`` -- a reduced curve in a projective space `\mathbb{P}^n` over `\QQ`, with `n \ge 2`
 
     - ``bound`` -- integer
 
@@ -684,15 +677,19 @@ def elkies_points(X, bound, volume=8):
     point of height at most `B` has coordinates `x \in \ZZ^{n + 1}` with `\gcd(x) = 1` and
     `\|x\|_\infty \le B`, and `x/x_k` is a real point of ``X`` for every coordinate `x_k \ne 0`.
 
-    First we find a real point on each connected component of the real locus `X(\RR)`. Let
-    `\pi = (\ell_0 : \ell_1)` be the projection from a linear subspace of codimension `2` that
-    does not meet ``X``. The image of a component under `\pi` is either `\mathbb{P}^1(\RR)`, or an
-    arc whose ends are critical values of `\pi`, or a point if the component is an isolated point.
-    So the real points over a rational number between each two consecutive real critical values
-    meet every component that is not an isolated point; we compute them exactly, as algebraic
-    numbers.
+    First we find a real point on each connected component of `X(\RR)` minus its singular points.
+    Let `\pi = (\ell_0 : \ell_1)` be the projection from a linear subspace of codimension `2`
+    that does not meet ``X``. The image of such a component under `\pi` is either
+    `\mathbb{P}^1(\RR)`, or an arc whose ends are critical values of `\pi`, since the singular
+    points are critical points. So the real points over a rational number between each two
+    consecutive real critical values meet every such component; we compute them exactly, as
+    algebraic numbers.
 
-    Then we cover `X(\RR)` with tubes, see :class:`_Tube`. A tube consists of the points
+    Around each real singular point we put a small box, see :class:`_Box`, whose rational points
+    of height at most `B` are enumerated directly, and we compute the real points of ``X`` on the
+    boundaries of the boxes exactly.
+
+    Then we cover the rest of `X(\RR)` with tubes, see :class:`_Tube`. A tube consists of the points
 
     .. MATH::
 
@@ -703,10 +700,14 @@ def elkies_points(X, bound, volume=8):
     the curve; all have rational coefficients. With exact bounds of polynomials and the
     contraction mapping theorem, the real points of ``X`` in the tube are an arc `w = w(s)` with
     `\|w(s)\|_\infty \le \eta`, for a small `\eta`. Starting from the real points above, we add
-    tubes at the ends of the arcs that do not lie in the interior of other tubes, which we check
-    with interval arithmetic. When every end and every one of the real points above lies in the
-    interior of a tube, the arcs form a subset of `X(\RR)` that is open and closed, so they cover
-    all components that are not isolated points.
+    tubes at the ends of the arcs that do not lie in the interior of other tubes or of a box,
+    which we check with interval arithmetic. When every end and every one of the real points
+    above lies in the interior of a tube or of a box, the arcs and the boxes form a subset of
+    `X(\RR)` that is open and closed. So they cover `X(\RR)`: every component that is not an
+    isolated point contains one of the points over the rational numbers, and the isolated
+    points are singular points, which lie in the boxes. Near a singular point, the half-length of
+    the tubes is about their distance to it, so a branch needs about `\log B` tubes to reach the
+    box.
 
     For a part `|s - s_0| \le h` of an arc, let `p_0, \ldots, p_n` be the first coefficients of the
     Taylor expansion of `c + s \tau + N q(s)` at `s_0`, and let `\alpha_0, \ldots, \alpha_n` be the
@@ -717,9 +718,6 @@ def elkies_points(X, bound, volume=8):
     choose `h` such that the volume is about ``volume``, so there are about `B^{2/n}` parts, and
     enumerate the integral vectors in the body as in :func:`padic_points`, with exact bounds `a_j`
     that take into account the rest of the Taylor expansion and `\eta`.
-
-    The isolated real points of ``X`` are singular points, so they are critical points of `\pi`;
-    the rational ones lie over rational critical values, and we compute them exactly.
 
     EXAMPLES:
 
@@ -740,37 +738,39 @@ def elkies_points(X, bound, volume=8):
         sage: elkies_points(X, 1000) == padic_points(X, 1000)
         True
 
-    The only real point of the curve `(x^2 + y^2) z^2 + x^4 + y^4 = 0` is an isolated singular
-    point::
+    The curve may have real singular points. The only real point of the curve `(x^2 + y^2) z^2 +
+    x^4 + y^4 = 0` is an isolated singular point, and the cuspidal cubic `y^2 z = x^3` has the
+    points `(t^2 : t^3 : 1)` and `(0 : 1 : 0)`, with a cusp at `t = 0`::
 
         sage: P.<x, y, z> = ProjectiveSpace(QQ, 2)
         sage: elkies_points(P.subscheme((x^2 + y^2)*z^2 + x^4 + y^4), 10)
         [(0 : 0 : 1)]
+        sage: from sage.schemes.projective.projective_rational_point import sieve
+        sage: C = P.subscheme(y^2*z - x^3)
+        sage: points = elkies_points(C, 30); len(points), points == sieve(C, 30)
+        (16, True)
 
     TESTS::
 
         sage: X = P.subscheme(x^4 + y^4 - 17*z^4)
-        sage: from sage.schemes.projective.projective_rational_point import sieve
         sage: all(elkies_points(X, B) == sieve(X, B) for B in (1, 2, 3))
         True
         sage: elkies_points(P.subscheme(x^2 + y^2 + z^2), 100), elkies_points(X, 0)
         ([], [])
-        sage: elkies_points(P.subscheme(x^2 - y^2), 10)
-        Traceback (most recent call last):
-        ...
-        ValueError: the curve seems to be singular at a real point
         sage: elkies_points(P.subscheme((x^2 + y^2 + z^2)^2), 10)
         Traceback (most recent call last):
         ...
         ValueError: the curve must be reduced
 
-    The real crunodes of a line and a conic are found also if the arcs of the real locus run into
-    them::
+    Two lines that cross, and a line and a conic that cross at two real points, which are not
+    rational; the arcs of the real locus run into these crunodes::
 
-        sage: elkies_points(P.subscheme((-5*x + 2*y - 4*z)*(-2*x^2 + 15*x*y + 10*y^2 - 2*x*z - 3*y*z - 4*z^2)), 10)
-        Traceback (most recent call last):
-        ...
-        ValueError: the curve seems to be singular at a real point
+        sage: C = P.subscheme(x^2 - y^2)
+        sage: elkies_points(C, 10) == sieve(C, 10)
+        True
+        sage: C = P.subscheme((-5*x + 2*y - 4*z)*(-2*x^2 + 15*x*y + 10*y^2 - 2*x*z - 3*y*z - 4*z^2))
+        sage: elkies_points(C, 10) == sieve(C, 10)
+        True
     """
     curve = _Equations(X)
     B = ZZ(bound)
@@ -785,24 +785,18 @@ def elkies_points(X, bound, volume=8):
     samples = _sample_points(curve, l0, l1, delta, infinity)
     verbose(f"using the projection ({l0} : {l1}): {plural(len(samples), 'real point')} in the fibres between "
             f"the critical values")
-    real = _RealLocus(curve, B, volume)
-    tubes = real.cover(samples)
+    boxes = [_Box(curve, P, B) for P in _real_singular_points(curve, l0, l1)]
+    if boxes:
+        verbose(f"{plural(len(boxes), 'box')} around the real singular points, with "
+                f"{plural(sum(len(box.boundary) for box in boxes), 'real point')} on their boundaries")
+    real = _RealLocus(curve, B, volume, min((box.gap for box in boxes), default=None))
+    tubes = real.cover(samples, boxes)
     verbose(f"covered the real points with {plural(len(tubes), 'tube')}")
     search = _LatticeSearch(curve, B)
     parts = sum(tube.search(search) for tube in tubes)
+    for box in boxes:
+        box.search(search)
     verbose(f"searched {plural(parts, 'part')} of the arcs")
-    # the isolated real points lie over rational critical values
-    S = l0.parent()
-    values = [(-r, 1) for r in delta.roots(QQ, multiplicities=False)] + ([(1, 0)] if infinity else [])
-    for a, b in values:
-        ell = a * l0 + b * l1
-        coefficients = [ell.monomial_coefficient(x) for x in S.gens()]
-        d = ZZ.one()
-        for c in coefficients:
-            d = d.lcm(QQ(c).denominator())
-        kernel = matrix(ZZ, [[c * d for c in coefficients]]).right_kernel_matrix()
-        if not search.subspace([list(row) for row in kernel.rows()]):
-            raise ValueError("a fibre of the projection is not finite")
     points = search.points()
     verbose(f"found {plural(len(points), 'point')}", tm)
     return points
@@ -1254,32 +1248,20 @@ def _padic_discs(curve, bound2, e, primes=None):
             p = ZZ(p)
             if not p.is_prime():
                 raise ValueError(f"{p} is not a prime number")
-            try:
-                data[p] = _discs(curve, p, e)[0]
-            except ValueError:
-                raise ValueError(f"the intersections of the curve with the hyperplanes x_1 = a x_0 are not "
-                                 f"finite modulo {p}") from None
+            data[p] = _discs(curve, p, e)[0]
             if not data[p]:
                 break
         return data
     # log of the product N of the prime numbers
     target = 2 * log(_ball_volume(n + 1, sqrt(bound2))) / (n * (n + 1))
     r = 1 if target < log(30) else 2 if target < log(10**5) else 3
-    p, tries, failures, logN = ZZ(1), 0, 0, 0.0
+    p, tries, logN = ZZ(1), 0, 0.0
     for i in range(r):
         size = exp((target - logN) / (r - i))
         p = next_prime(max(p, ZZ(int(size)) - 1))
         while True:
-            try:
-                discs, smooth = _discs(curve, p, e)
-            except ValueError:
-                discs, smooth = None, False
-                failures += 1
-                if failures > PRIME_FAILURES:
-                    raise ValueError("the intersections of the curve with the hyperplanes x_1 = a x_0 are not "
-                                     "finite modulo any of the prime numbers that were tried; the curve has "
-                                     "probably a component in such a hyperplane, so change the coordinates") from None
-            if discs is not None and (smooth or tries >= PRIME_TRIES):
+            discs, smooth = _discs(curve, p, e)
+            if smooth or tries >= PRIME_TRIES:
                 break
             tries += 1
             p = next_prime(p)
@@ -1303,9 +1285,8 @@ def _discs(curve, p, e):
     - ``e`` -- positive integer
 
     OUTPUT: a pair ``(lattices, smooth)``: a list of lattices, see :func:`_disc_lattice`, and
-    whether the curve has a chart at all points modulo `p`. An error is raised if the
-    intersections of the curve with the hyperplanes `x_1 = a x_0` are not finite modulo `p`, see
-    :func:`~modsym_gl2.jacobian.closed_points`.
+    whether the curve has a chart at all points modulo `p`. The points modulo `p` are
+    enumerated with :func:`_points_mod_p`.
 
     EXAMPLES::
 
@@ -1321,12 +1302,94 @@ def _discs(curve, p, e):
     """
     lattices = []
     smooth = True
-    for _, P in closed_points(curve.scheme, None, p, 1):
-        H, chart = _disc_lattice(curve, [ZZ(c) for c in P], p, e)
+    for P in _points_mod_p(curve, p):
+        H, chart = _disc_lattice(curve, P, p, e)
         lattices.append(H)
         smooth = smooth and chart
     verbose(f"p = {p}: {plural(len(lattices), 'point')} modulo p" + ("" if smooth else ", not all smooth"), level=2)
     return lattices, smooth
+
+
+@quiet
+def _points_mod_p(curve, p):
+    r"""
+    Return the points of a curve modulo a prime number.
+
+    INPUT:
+
+    - ``curve`` -- the equations of a curve in `\mathbb{P}^n`, see :class:`_Equations`
+
+    - ``p`` -- prime number
+
+    OUTPUT: a list of lists of integers in `[0, p)`: the coordinates of the points of the curve
+    modulo `p` with coordinates in `\GF{p}`, whose first nonzero coordinate is `1`
+
+    ALGORITHM:
+
+    The points lie in the linear subspaces `x_0 = 1, x_1 = a` for `a \in \GF{p}` and `x_0 =
+    \cdots = x_{i - 1} = 0, x_i = 1`. In each of them the remaining coordinates are found one
+    after the other: the values of `x_k` are the roots in `\GF{p}` of the generator of the
+    elimination ideal of the later coordinates, or all of `\GF{p}` if this ideal is zero, which
+    happens if a component of the curve modulo `p` lies in the subspace. The eliminations are
+    computed with libsingular; this is much faster than the method ``variety`` of Sage, which
+    uses the interface to the program Singular.
+
+    EXAMPLES:
+
+    Modulo `17` the curve `x^4 + y^4 = 17 z^4` consists of four lines `y = a x` through `(0 :
+    0 : 1)`, with `17` points each::
+
+        sage: from modsym_gl2.points import _Equations, _points_mod_p
+        sage: P.<x, y, z> = ProjectiveSpace(QQ, 2)
+        sage: curve = _Equations(P.subscheme(x^4 + y^4 - 17*z^4))
+        sage: sorted(_points_mod_p(curve, 5))[:3], len(_points_mod_p(curve, 5)), len(_points_mod_p(curve, 17))
+        ([[1, 1, 1], [1, 1, 2], [1, 1, 3]], 16, 69)
+
+    The points are those of :func:`~modsym_gl2.jacobian.closed_points`, also on a curve in
+    `\mathbb{P}^3` with a line in the hyperplane `x_1 = 2 x_0`::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.jacobian import closed_points
+        sage: X = GammaG(Gamma0(38)).canonical_model()
+        sage: def old(X, p): return sorted([ZZ(c) for c in P] for _, P in closed_points(X, None, p, 1))
+        sage: sorted(_points_mod_p(_Equations(X), 53)) == old(X, 53)
+        True
+        sage: P3.<x0, x1, x2, x3> = ProjectiveSpace(QQ, 3)
+        sage: Y = P3.subscheme([f*q for f in (x1 - 2*x0, x3 - x2) for q in (x0*x2 - x1^2, x1*x3 - x2^2, x0*x3 - x1*x2)])
+        sage: len(_points_mod_p(_Equations(Y), 17))
+        36
+    """
+    F = GF(p)
+    equations = [f.change_ring(F) for f in curve.equations]
+    S = equations[0].parent()
+    x = S.gens()
+    U = PolynomialRing(F, 'u')
+
+    def solve(polynomials, free):
+        # the values of the free variables at the common zeros of the polynomials
+        polynomials = [f for f in polynomials if f]
+        if any(f.is_constant() for f in polynomials):
+            return []
+        if not free:
+            return [[]]
+        y, rest = free[0], free[1:]
+        if rest and polynomials:
+            polynomials_y = S.ideal(polynomials).elimination_ideal(rest).gens()
+        else:
+            polynomials_y = polynomials
+        g = U.zero()
+        for h in polynomials_y:
+            g = g.gcd(U(h.univariate_polynomial().list()))
+        values = g.roots(multiplicities=False) if g else F
+        return [[b] + v for b in values for v in solve([f.subs({y: b}) for f in polynomials], rest)]
+
+    n = curve.n
+    points = []
+    for fixed in [[F.one(), a] for a in F] + [[F.zero()] * i + [F.one()] for i in range(1, n + 1)]:
+        k = len(fixed)
+        polynomials = [f.subs({x[i]: fixed[i] for i in range(k)}) for f in equations]
+        points += [[ZZ(c) for c in fixed + v] for v in solve(polynomials, list(x[k:]))]
+    return points
 
 
 def _chart(curve, P, p):
@@ -1712,7 +1775,7 @@ def _number_field_primes(curve, F, log_volume, e):
     last = [ZZ(max(2, int(exp(target / r0)) - 1)) - 1]
     bad = set()
     lattices = {}
-    tries = failures = 0
+    tries = 0
 
     def norm(j):
         while len(norms) <= j:
@@ -1742,17 +1805,7 @@ def _number_field_primes(curve, F, log_volume, e):
         for p in sorted(set(best)):
             if p in lattices:
                 continue
-            try:
-                discs, smooth = _discs(curve, p, e)
-            except ValueError:
-                failures += 1
-                if failures > PRIME_FAILURES:
-                    raise ValueError("the intersections of the curve with the hyperplanes x_1 = a x_0 are not finite "
-                                     "modulo any of the prime numbers that were tried; the curve has probably a "
-                                     "component in such a hyperplane, so change the coordinates") from None
-                bad.add(p)
-                retry = True
-                break
+            discs, smooth = _discs(curve, p, e)
             if not discs:
                 return [(F.split_primes(p)[0], [])]
             if not smooth and tries < PRIME_TRIES:
@@ -1840,11 +1893,7 @@ def _number_field_discs(curve, F, primes, e):
         if any(P == Q for Q, _ in data):
             raise ValueError("the prime ideals must be distinct")
         if p not in lattices:
-            try:
-                lattices[p] = _discs(curve, p, e)[0]
-            except ValueError:
-                raise ValueError(f"the intersections of the curve with the hyperplanes x_1 = a x_0 are not "
-                                 f"finite modulo {p}") from None
+            lattices[p] = _discs(curve, p, e)[0]
         data.append((P, lattices[p]))
         if not lattices[p]:
             break
@@ -2556,11 +2605,25 @@ def _critical_values(curve, l0, l1):
     - ``l0``, ``l1`` -- linear forms whose common zeros do not meet the curve, see
       :func:`_projection`
 
-    OUTPUT: a pair ``(delta, infinity)``: a polynomial `\delta` over `\QQ` whose roots are the
-    finite critical values `t = \ell_1/\ell_0`, and whether `\infty` is a critical value. The
-    critical points are the points of the curve where the matrix of the derivatives of the
-    equations and the coefficients of `\ell_0` and `\ell_1` has rank at most `n`; they include
-    the singular points.
+    OUTPUT: a pair ``(delta, infinity)``: a monic squarefree polynomial `\delta` over `\QQ` whose
+    roots include the finite critical values `t = \ell_1/\ell_0`, and whether `\infty` may be a
+    critical value. The critical points are the points of the curve where the matrix of the
+    derivatives of the equations and the coefficients of `\ell_0` and `\ell_1` has rank at most
+    `n`; they include the singular points. If the critical points are not finitely many, for
+    example if the curve is not reduced, then `\delta = 0`.
+
+    ALGORITHM:
+
+    The critical points are common zeros of the equations and of the determinants of the
+    matrices of the derivatives of `n - 1` of the equations and the coefficients of `\ell_0` and
+    `\ell_1`. Such a determinant vanishes also at the points where the `n - 1` equations do not
+    cut out the curve, but these points are finitely many, and few for a few families of
+    equations. The determinants are computed with all subsets of `n - 1` equations if there are
+    not many, otherwise with three random subsets; then the determinants are sparse, and so the
+    Groebner basis is fast. If the common zeros are not finitely many, then the determinants are
+    computed with random linear combinations of the equations. The values `t` at the common
+    zeros with `\ell_0 = 1` are the eigenvalues of the multiplication by `\ell_1` on their
+    quotient ring, see :func:`_eigenvalue_polynomial`.
 
     EXAMPLES:
 
@@ -2573,9 +2636,9 @@ def _critical_values(curve, l0, l1):
         sage: _critical_values(curve, x, y)
         (t^4 + 1, False)
 
-    If the curve has many equations, then the determinants are computed with random combinations
-    of the equations, instead of all subsets of them. The critical values of the twisted cubic
-    are the same::
+    If the curve has many equations, then the determinants are computed with random subsets of
+    the equations, instead of all subsets of them. The critical values of the twisted cubic are
+    the same::
 
         sage: import modsym_gl2.points as points
         sage: Q.<a, b, c, d> = ProjectiveSpace(QQ, 3)
@@ -2593,16 +2656,12 @@ def _critical_values(curve, l0, l1):
     F = [S(f) for f in curve.equations]
     J = [[f.derivative(xi) for xi in x] for f in F]
     L = [[form.monomial_coefficient(xi) for xi in x] for form in (l0, l1)]
-    name = 't'
-    while name in S.variable_names():
-        name += 't'
-    T = PolynomialRing(QQ, list(S.variable_names()) + [name])
-    t = T.gens()[-1]
-    U = PolynomialRing(QQ, 't')
     rng = Random(0)
     for attempt in range(CRITICAL_TRIES):
         if attempt == 0 and comb(len(F), n - 1) <= CRITICAL_SUBSETS:
             families = [[J[r] for r in rows] for rows in combinations(range(len(F)), n - 1)]
+        elif attempt < CRITICAL_TRIES // 2:
+            families = [[J[r] for r in rng.sample(range(len(F)), n - 1)] for _ in range(3)]
         else:
             # the rows of the matrix of n - 1 generic combinations of the equations: its critical
             # points contain those of the curve, and for generic combinations there are not more
@@ -2613,16 +2672,232 @@ def _critical_values(curve, l0, l1):
                 A = matrix(ZZ, n - 1, len(F), [rng.randint(-3, 3) for _ in range((n - 1) * len(F))])
                 families.append([list(row) for row in A * M])
         minors = [matrix(S, rows + L).det() for rows in families]
-        E = T.ideal([T(f) for f in F + minors] + [T(l0) - 1, T(l1) - t]).elimination_ideal(list(T.gens()[:-1]))
-        delta = U.zero()
-        for g in E.gens():
-            delta = delta.gcd(g.univariate_polynomial(U))
+        # the critical points with l0 = 1 are finitely many, also for generic combinations of the
+        # equations, and their values t = l1 are the eigenvalues of the multiplication by l1 on the
+        # quotient ring; this is faster than an elimination ideal
+        delta = _eigenvalue_polynomial(S.ideal(F + minors + [l0 - 1]), l1)
         if delta:
             break
     infinity = S.ideal(F + minors + [l0]).dimension() > 0
     return delta, infinity
 
 
+def _quotient(ideal):
+    r"""
+    Return a basis of the quotient ring of an ideal of dimension zero, and the coordinates on it.
+
+    INPUT:
+
+    - ``ideal`` -- an ideal of a multivariate polynomial ring over `\QQ`
+
+    OUTPUT: a pair ``(basis, coordinates)``: the standard monomials of the Groebner basis of the
+    ideal, and the function that maps a polynomial to the vector of the coefficients of its normal
+    form; or ``None`` if the ideal has positive dimension. The basis is empty if the ideal is the
+    whole ring.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.points import _quotient
+        sage: R.<x, y> = QQ[]
+        sage: basis, coordinates = _quotient(R.ideal([x^2 - 2, y - x]))
+        sage: basis, coordinates(x*y + 1)
+        ([1, y], (3, 0))
+        sage: _quotient(R.ideal([x - y])) is None, _quotient(R.ideal([x, x - 1]))[0]
+        (True, [])
+    """
+    S = ideal.ring()
+    x = S.gens()
+    leading = [g.lm() for g in ideal.groebner_basis()]
+    if S.one() in leading:
+        return [], None
+    # the dimension is zero if and only if a power of every variable is a leading monomial
+    if not all(any(m.degree(xi) == m.degree() > 0 for m in leading) for xi in x):
+        return None
+    basis, todo, seen = [], [S.one()], set()
+    while todo:
+        m = todo.pop()
+        if m not in seen:
+            seen.add(m)
+            if not any(S.monomial_divides(lm, m) for lm in leading):
+                basis.append(m)
+                todo += [m * xi for xi in x]
+    basis.sort()
+    index = {m: i for i, m in enumerate(basis)}
+
+    def coordinates(f):
+        v = [QQ.zero()] * len(basis)
+        r = ideal.reduce(f)
+        for c, m in zip(r.coefficients(), r.monomials()):
+            v[index[m]] = c
+        return vector(QQ, v)
+
+    return basis, coordinates
+
+
+def _eigenvalue_polynomial(ideal, f):
+    r"""
+    Return the polynomial whose roots are the values of a polynomial at the zeros of an ideal.
+
+    INPUT:
+
+    - ``ideal`` -- an ideal of a multivariate polynomial ring over `\QQ`
+
+    - ``f`` -- a polynomial in the same ring
+
+    OUTPUT: the monic squarefree polynomial in `t` over `\QQ` whose roots are the values of `f`
+    at the zeros of the ideal over `\overline{\QQ}`, if the ideal has dimension zero; otherwise
+    `0`
+
+    ALGORITHM:
+
+    The values are the eigenvalues of the multiplication by `f` on the quotient ring, see
+    :func:`_quotient`, so they are the roots of its characteristic polynomial.
+
+    EXAMPLES:
+
+    The zeros of `x^2 - 2` and `y^2 - x` have `y^4 = 2`::
+
+        sage: from modsym_gl2.points import _eigenvalue_polynomial
+        sage: R.<x, y> = QQ[]
+        sage: _eigenvalue_polynomial(R.ideal([x^2 - 2, y^2 - x]), y)
+        t^4 - 2
+        sage: _eigenvalue_polynomial(R.ideal([(x - 1)^2, y]), x + y)
+        t - 1
+        sage: _eigenvalue_polynomial(R.ideal([x - y]), x)
+        0
+        sage: _eigenvalue_polynomial(R.ideal([x, x - 1]), y)
+        1
+    """
+    U = PolynomialRing(QQ, 't')
+    quotient = _quotient(ideal)
+    if quotient is None:
+        return U.zero()
+    basis, coordinates = quotient
+    if not basis:
+        return U.one()
+    chi = U(matrix(QQ, [coordinates(f * m) for m in basis]).charpoly())
+    return chi.radical().monic()
+
+
+def _real_points(ideal):
+    r"""
+    Return the real zeros of an ideal of dimension zero with simple zeros.
+
+    INPUT:
+
+    - ``ideal`` -- an ideal of a multivariate polynomial ring over `\QQ`, of dimension zero, whose
+      zeros over `\overline{\QQ}` have multiplicity one
+
+    OUTPUT: a list of lists of algebraic numbers in ``AA``: the real zeros of the ideal, sorted; or
+    ``None`` if no linear form that separates the zeros is found, for example if some zero has
+    multiplicity more than one
+
+    ALGORITHM:
+
+    For a random linear form `u` with distinct values at the zeros, the powers `1, u, \ldots,
+    u^{d - 1}` are a basis of the quotient ring, see :func:`_quotient`, so every variable is a
+    polynomial `x_i = h_i(u)` of degree less than `d` modulo the ideal; we find `h_i` with linear
+    algebra.
+    The real zeros are the points `(h_i(\theta))_i` for the real roots `\theta` of the
+    characteristic polynomial of the multiplication by `u`. This is much faster than
+    ``ideal.variety(AA)``, which computes a triangular decomposition.
+
+    EXAMPLES:
+
+    The real points of the circle `x^2 + y^2 = 1` on the line `x = y`::
+
+        sage: from modsym_gl2.points import _real_points
+        sage: R.<x, y> = QQ[]
+        sage: _real_points(R.ideal([x^2 + y^2 - 1, x - y]))
+        [[-0.7071067811865475?, -0.7071067811865475?], [0.7071067811865475?, 0.7071067811865475?]]
+        sage: _real_points(R.ideal([x^2 + y^2 + 1, x - y])), _real_points(R.ideal([x^2, y])) is None
+        ([], True)
+    """
+    S = ideal.ring()
+    x = S.gens()
+    quotient = _quotient(ideal)
+    if quotient is None:
+        raise ValueError("the ideal must have dimension zero")
+    basis, coordinates = quotient
+    if not basis:
+        return []
+    d = len(basis)
+    U = PolynomialRing(QQ, 't')
+    rng = Random(1)
+    for attempt in range(10):
+        u = sum(rng.randint(-attempt - 3, attempt + 3) * xi for xi in x)
+        Mu = matrix(QQ, [coordinates(u * m) for m in basis])
+        chi = U(Mu.charpoly())
+        if chi.gcd(chi.derivative()).degree() == 0:
+            break
+    else:
+        return None
+    # the coordinates of the powers of u, and the polynomials h_i
+    rows = [coordinates(S.one())]
+    for _ in range(d - 1):
+        rows.append(rows[-1] * Mu)
+    H = matrix(QQ, [coordinates(xi) for xi in x]) * matrix(QQ, rows).inverse()
+    h = [U(list(row)) for row in H.rows()]
+    points = [[hi(theta) for hi in h] for theta in chi.roots(AA, multiplicities=False)]
+    return sorted(points, key=lambda P: [float(a) for a in P])
+
+
+def _smooth_modulo(F, n, p):
+    r"""
+    Return whether a curve has no singular point modulo a prime number, with the same equations.
+
+    INPUT:
+
+    - ``F`` -- a list of homogeneous polynomials over `\QQ` in `n + 1` variables, the equations of
+      a curve in `\mathbb{P}^n`
+
+    - ``n`` -- integer at least `2`
+
+    - ``p`` -- a prime number
+
+    OUTPUT: a boolean; if it is ``True``, then the curve has no singular point over
+    `\overline{\QQ}`. It is ``False`` if the curve is singular, and also if its reduction modulo
+    `p` is singular, or the random choices below are special.
+
+    ALGORITHM:
+
+    At a singular point, the matrix of the derivatives of the equations has rank less than
+    `n - 1`. So the singular points are zeros of the equations and of the determinant of the
+    matrix of the derivatives of any `n - 1` linear combinations of the equations and the
+    coefficients of any two linear forms; these are the critical points of the projection by the
+    two linear forms, see :func:`_critical_values`. We take two families of random combinations
+    and two random pairs of linear forms, with small integral coefficients, so four determinants,
+    and reduce them modulo `p`. Every point of `\mathbb{P}^n` over `\overline{\QQ}` reduces to a
+    point over the algebraic closure of `\GF{p}`, and a singular point would reduce to a common
+    zero of the equations and the four determinants modulo `p`. So if they have no common zero,
+    then the curve is smooth. At a smooth point of the reduction, the four determinants vanish
+    only if both families of combinations have rank less than `n - 1` there, or both projections
+    are critical there, which does not happen for generic choices.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.points import _smooth_modulo
+        sage: R.<x, y, z> = QQ[]
+        sage: _smooth_modulo([x^4 + y^4 - 17*z^4], 2, 101), _smooth_modulo([x^4 + y^4 - 17*z^4], 2, 17)
+        (True, False)
+        sage: _smooth_modulo([y^2*z - x^3 - x^2*z], 2, 101)
+        False
+    """
+    Sp = PolynomialRing(GF(p), F[0].parent().variable_names(), order='degrevlex')
+    Fp = [Sp(f * f.denominator()) for f in F]
+    J = matrix(Sp, [[f.derivative(xi) for xi in Sp.gens()] for f in Fp])
+    rng = Random(int(p))
+
+    def random_matrix(rows, columns):
+        return matrix(GF(p), rows, columns, [rng.choice([-3, -2, -1, 1, 2, 3]) for _ in range(rows * columns)])
+
+    families = [random_matrix(n - 1, len(Fp)) * J for _ in range(2)]
+    projections = [random_matrix(2, n + 1).change_ring(Sp) for _ in range(2)]
+    determinants = [M.stack(L).det() for M in families for L in projections]
+    return Sp.ideal(Fp + determinants).dimension() <= 0
+
+
+@quiet
 def _sample_points(curve, l0, l1, delta, infinity):
     r"""
     Return real points of a curve on every connected component of its real locus that is not an
@@ -2689,9 +2964,249 @@ def _sample_points(curve, l0, l1, delta, infinity):
         values.append(QQ.zero())
     points = []
     for t in values:
-        for P in S.ideal(F + [l0 - 1, l1 - t]).variety(AA):
-            points.append([P[xi] for xi in x])
+        ideal = S.ideal(F + [l0 - 1, l1 - t])
+        fibre = _real_points(ideal)
+        if fibre is None:
+            fibre = [[P[xi] for xi in x] for P in ideal.variety(AA)]
+        points += fibre
     return points
+
+
+@quiet
+def _real_singular_points(curve, l0, l1):
+    r"""
+    Return the real singular points of a curve.
+
+    INPUT:
+
+    - ``curve`` -- the equations of a reduced curve in `\mathbb{P}^n`, see :class:`_Equations`
+
+    - ``l0``, ``l1`` -- linear forms whose common zeros do not meet the curve, see
+      :func:`_projection`
+
+    OUTPUT: a list of lists of algebraic numbers in ``AA``; the coordinates of the real singular
+    points, with `\ell_0 = 1`, or with `\ell_0 = 0` and `\ell_1 = 1`. If the matrix of the
+    derivatives has more than ``SINGULAR_MINORS`` minors of size `n - 1`, then a few smooth
+    points can be returned too.
+
+    ALGORITHM:
+
+    The singular points are the common zeros of the equations and of the minors of size `n - 1`
+    of the matrix of their derivatives. If there are many minors, we use the minors of two
+    matrices whose rows are `n - 1` random combinations of the rows; they vanish at the singular
+    points too, and for random combinations they have at most a few other common zeros on the
+    curve. The real points are computed exactly with Groebner bases in two affine charts.
+
+    EXAMPLES:
+
+    The line `x = z` meets the conic `x^2 + y^2 = 3 z^2` in two real points, which are crunodes::
+
+        sage: from modsym_gl2.points import _Equations, _real_singular_points
+        sage: P.<x, y, z> = ProjectiveSpace(QQ, 2)
+        sage: curve = _Equations(P.subscheme((x - z)*(x^2 + y^2 - 3*z^2)))
+        sage: _real_singular_points(curve, x, y)
+        [[1, -1.414213562373095?, 1], [1, 1.414213562373095?, 1]]
+
+    The curve `x^4 + y^4 = 17 z^4` is smooth over `\QQ`, although its reduction modulo `17` is
+    not::
+
+        sage: _real_singular_points(_Equations(P.subscheme(x^4 + y^4 - 17*z^4)), x, y)
+        []
+
+    The intersection of two quadrics in `\mathbb{P}^3` has a node at `(0 : 0 : 0 : 1)`, which is
+    found also with random combinations of the equations::
+
+        sage: import modsym_gl2.points as points
+        sage: Q.<a, b, c, d> = ProjectiveSpace(QQ, 3)
+        sage: curve = _Equations(Q.subscheme([a*d - b^2 + 2*c^2, a*d + b*c - a^2]))
+        sage: _real_singular_points(curve, a + c, d)
+        [[0, 0, 0, 1]]
+        sage: old, points.SINGULAR_MINORS = points.SINGULAR_MINORS, 0
+        sage: _real_singular_points(curve, a + c, d)
+        [[0, 0, 0, 1]]
+        sage: points.SINGULAR_MINORS = old
+    """
+    S = curve.scheme.ambient_space().coordinate_ring()
+    x = S.gens()
+    n = curve.n
+    F = [S(f) for f in curve.equations]
+    if any(_smooth_modulo(F, n, p) for p in (32003, 31991)):
+        return []
+    J = matrix(S, [[f.derivative(xi) for xi in x] for f in F])
+    rng = Random(1)
+    for attempt in range(CRITICAL_TRIES):
+        if attempt == 0 and comb(len(F), n - 1) * comb(n + 1, n - 1) <= SINGULAR_MINORS:
+            minors = J.minors(n - 1)
+        else:
+            minors = []
+            for _ in range(2):
+                A = matrix(ZZ, n - 1, len(F), [rng.randint(-3, 3) for _ in range((n - 1) * len(F))])
+                minors += (A * J).minors(n - 1)
+        ideal = S.ideal(F + minors)
+        charts = [ideal + S.ideal([l0 - 1]), ideal + S.ideal([l0, l1 - 1])]
+        if all(chart.dimension() <= 0 for chart in charts):
+            return [[P[xi] for xi in x] for chart in charts for P in chart.variety(AA)]
+    raise ValueError("the curve must be reduced")
+
+
+class _Box:
+    r"""
+    A box around a real point of a curve, whose rational points are enumerated directly, for the
+    method of Elkies.
+
+    INPUT:
+
+    - ``curve`` -- the equations of a curve in `\mathbb{P}^n`, see :class:`_Equations`
+
+    - ``point`` -- a list of algebraic numbers in ``AA``; the coordinates of a real point
+
+    - ``bound`` -- integer; the bound `B` for the height
+
+    Let `x_k` be the coordinate of ``point`` with the largest absolute value. The box consists of
+    the points with `|x_i/x_k - m_i| \le r` for all `i \ne k`, where `m_i` is a rational number
+    with `|m_i - x_i/x_k| \le r/16`, and the radius `r \le 1/8` is a power of two such that the
+    integral vectors of norm at most `B` in the cone over the box lie in an ellipsoid of volume
+    about ``BOX_VOLUME``, see :meth:`search`. The real points of the curve on the boundary of the
+    box are computed exactly; if a face of the box contains a component of the curve, then the
+    radius is halved. The tubes near the box must be thinner than the distances between the
+    branches of the curve at the boundary, which can be much smaller than `r` if the branches
+    are tangent at the singular point; so :attr:`gap` is a power of two that is at most `r` and
+    at most the distances between the real points on the boundary.
+
+    EXAMPLES:
+
+    The box around the crunode `(0 : 0 : 1)` of `y^2 z = x^2 (x + z)`, and the four real points
+    of the curve on its boundary::
+
+        sage: from modsym_gl2.points import _Equations, _Box
+        sage: P.<x, y, z> = ProjectiveSpace(QQ, 2)
+        sage: curve = _Equations(P.subscheme(y^2*z - x^2*(x + z)))
+        sage: box = _Box(curve, [AA(0), AA(0), AA(1)], 10); box.k, box.r, box.center
+        (2, 1/8, [0, 0, None])
+        sage: sorted([a.n(10) for a in Q] for Q in box.boundary)
+        [[-0.12, -0.12, 1.0],
+         [-0.12, 0.12, 1.0],
+         [0.12, -0.12, 1.0],
+         [0.12, 0.12, 1.0]]
+        sage: R = RealIntervalField(100)
+        sage: box.interior([R(1), R(-1), R(10)]), box.interior([R(2), R(-1), R(10)])
+        (True, False)
+    """
+
+    def __init__(self, curve, point, bound):
+        n = self.n = curve.n
+        B = self.bound = ZZ(bound)
+        k = self.k = max(range(n + 1), key=lambda i: abs(point[i]))
+        others = self.others = [i for i in range(n + 1) if i != k]
+        # the ellipsoid of the search has the volume V B^(n + 1) r^n, see search
+        log_volume = _log_ball_volume(n + 1, log(n + 1) / 2) + (n + 1) * log(B)
+        e = max(3, int(-((log(BOX_VOLUME) - log_volume) // (n * log(2)))))
+        S = curve.scheme.ambient_space().coordinate_ring()
+        x = S.gens()
+        ideal = curve.scheme.defining_ideal()
+        while True:
+            r = QQ(2)**-e
+            d = e + 4
+            center = [None] * (n + 1)
+            for i in others:
+                center[i] = QQ((point[i] / point[k] * 2**d).round()) / 2**d
+            boundary = []
+            for i in others:
+                for sign in (-1, 1):
+                    face = ideal + S.ideal([x[i] - (center[i] + sign * r) * x[k], x[k] - 1])
+                    if quiet(face.dimension)() > 0:
+                        break
+                    for P in quiet(face.variety)(AA):
+                        z = [P[xi] for xi in x]
+                        if all(abs(z[j] - center[j]) <= r for j in others):
+                            boundary.append(z)
+                else:
+                    continue
+                break
+            else:
+                break
+            # a component of the curve lies in a face
+            e += 1
+        self.e, self.d, self.r = e, d, r
+        self.center = center
+        # a point on an edge lies on two faces
+        self.boundary = []
+        for z in boundary:
+            if all(z != w for w in self.boundary):
+                self.boundary.append(z)
+        R = RealIntervalField(64)
+        gap = r
+        for z, w in combinations(self.boundary, 2):
+            gap = min(gap, max(abs(R(a) - R(b)) for a, b in zip(z, w)).lower().exact_rational())
+        self.gap = QQ(2)**(ZZ(gap.numerator()).nbits() - ZZ(gap.denominator()).nbits() - 1)
+
+    def interior(self, V):
+        r"""
+        Return whether a point lies in the interior of the box, with interval arithmetic.
+
+        INPUT:
+
+        - ``V`` -- a list of real intervals; the coordinates of a point
+
+        OUTPUT: ``True`` if every point in ``V`` lies in the interior of the box, and ``False``
+        otherwise
+        """
+        Vk = V[self.k]
+        if Vk.contains_zero():
+            return False
+        return all(abs(V[i] / Vk - self.center[i]) < self.r for i in self.others)
+
+    def search(self, search):
+        r"""
+        Collect the rational points of height at most the bound in the box.
+
+        INPUT:
+
+        - ``search`` -- a lattice search, see :class:`_LatticeSearch`
+
+        ALGORITHM:
+
+        Let `m_i = p_i/2^d` and `r = 2^{-e}`. The coordinates `x` of a rational point in the box
+        with `\|x\|_\infty \le B` satisfy `|2^{d - e} x_k| \le 2^{d - e} B` and `|2^d x_i - p_i x_k|
+        \le 2^d r |x_k| \le 2^{d - e} B`. So the sum of the squares of these `n + 1` integral linear
+        forms is at most `(n + 1) 4^{d - e} B^2`, and the vectors in this ellipsoid, whose volume
+        is `V_{n + 1}(\sqrt{n + 1}) B^{n + 1} r^n`, are enumerated with
+        :meth:`_LatticeSearch.lattice`.
+
+        EXAMPLES:
+
+        The two lines `x = \pm y` cross at `(0 : 0 : 1)`. The search in the box around it finds
+        all points `(a : \pm a : c)` with `|a| \le |c|/8`, and some points outside the box::
+
+            sage: from modsym_gl2.points import _Equations, _Box, _LatticeSearch
+            sage: from sage.schemes.projective.projective_rational_point import sieve
+            sage: P.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: C = P.subscheme(x^2 - y^2)
+            sage: curve = _Equations(C)
+            sage: box = _Box(curve, [AA(0), AA(0), AA(1)], 20)
+            sage: search = _LatticeSearch(curve, 20)
+            sage: box.search(search)
+            sage: inside = [Q for Q in sieve(C, 20) if Q[2] and abs(Q[0]/Q[2]) <= box.r]
+            sage: box.r, len(inside), set(inside) <= set(search.points())
+            (1/8, 61, True)
+        """
+        n, k, d, e = self.n, self.k, self.d, self.e
+        forms = []
+        for i in range(n + 1):
+            form = [0] * (n + 1)
+            if i == k:
+                form[k] = 2**(d - e)
+            else:
+                form[i] = 2**d
+                form[k] = -int(self.center[i] * 2**d)
+            forms.append(form)
+        bound2 = (n + 1) * (2**(d - e) * int(self.bound))**2
+        A = IntegerMatrix.from_matrix([[form[t] for form in forms] for t in range(n + 1)])
+        U = IntegerMatrix.identity(n + 1)
+        LLL.reduction(A, U)
+        basis = [[U[t, j] for j in range(n + 1)] for t in range(n + 1)]
+        gram = [[sum(A[t, j] * A[u, j] for j in range(n + 1)) for u in range(n + 1)] for t in range(n + 1)]
+        search.lattice(basis, gram, bound2)
 
 
 class _RealLocus:
@@ -2707,9 +3222,15 @@ class _RealLocus:
     - ``volume`` -- positive real number; the expected number of lattice vectors in each convex
       body, see :func:`elkies_points`
 
+    - ``gap`` -- a power of two `g = 2^{-e}`, or ``None`` (default); the smallest gap of the boxes
+      around the real singular points, see :class:`_Box`
+
     Let `b` be the number of bits of `B`. The tubes, see :class:`_Tube`, have the radius `\rho =
     2^{-b - 20}`, the error `\eta \le 2^{-2b - 29}`, and their data are rational numbers with the
-    denominator `2^{2b + 70}`.
+    denominator `2^{2b + 70}`. If ``gap`` is given, then also `\rho \le g/2^{12}`, so that the
+    tubes near the boxes contain only one branch of the curve, and `\eta \le \rho/2^{11}`; the
+    denominators are larger by the factors `g^{-1}`, since the derivatives of the equations in
+    the directions of the complement are about `g` there, and `2^{2b + 30}\eta`.
 
     EXAMPLES::
 
@@ -2730,7 +3251,7 @@ class _RealLocus:
         [[1, 1], [1, 1], [1, 1]]
     """
 
-    def __init__(self, curve, bound, volume=8):
+    def __init__(self, curve, bound, volume=8, gap=None):
         self.curve = curve
         self.n = curve.n
         S = curve.scheme.ambient_space().coordinate_ring()
@@ -2743,37 +3264,76 @@ class _RealLocus:
         for degree in sorted({f.degree() for f in curve.equations}):
             fs = [f for f in curve.equations if f.degree() == degree]
             monomials = sorted({m for f in fs for m in f.monomials()})
-            M = matrix(ZZ, [[f.monomial_coefficient(m) for m in monomials] for f in fs]).LLL()
+            M = quiet(matrix(ZZ, [[f.monomial_coefficient(m) for m in monomials] for f in fs]).LLL)()
             for row in M.rows():
                 if row:
                     f = sum(c * S(m) for c, m in zip(row, monomials))
                     self.equations.append(f / 2**(max(abs(c) for c in row).nbits() - 1))
         self.jacobian = [[fast_callable(f.derivative(x), vars=self.gens, domain=RDF) for x in self.gens]
                          for f in self.equations]
+        # the monomials of the equations and of their derivatives: the first one is 1, and each other
+        # one is the product of an earlier one with a variable, see _series_monomials
+        exponents = {(0,) * (self.n + 1)}
+        todo = [tuple(int(a) for a in e) for f in self.equations for e in f.exponents()]
+        while todo:
+            e = todo.pop()
+            if e not in exponents:
+                exponents.add(e)
+                todo += [e[:a] + (e[a] - 1,) + e[a + 1:] for a in range(len(e)) if e[a]]
+        monomials = sorted(exponents, key=lambda e: (sum(e), e))
+        index = {e: i for i, e in enumerate(monomials)}
+        self.tree = []
+        for e in monomials[1:]:
+            a = next(a for a in range(len(e)) if e[a])
+            self.tree.append((index[e[:a] + (e[a] - 1,) + e[a + 1:]], a))
+        self.degree = sum(monomials[-1])
+        self.lower = len([e for e in monomials if sum(e) < self.degree])
+        # the coefficients of the equations on the monomials, and those of their derivatives on the
+        # monomials of degree less than the largest degree
+        self.coefficients = matrix(QQ, len(self.equations), len(monomials))
+        self.derivatives = numpy.zeros((len(self.equations), self.n + 1, self.lower))
+        for i, f in enumerate(self.equations):
+            for e, a in f.dict().items():
+                e = tuple(int(b) for b in e)
+                self.coefficients[i, index[e]] = a
+                for v in range(self.n + 1):
+                    if e[v]:
+                        self.derivatives[i, v, index[e[:v] + (e[v] - 1,) + e[v + 1:]]] += float(e[v] * a)
+        self.float_coefficients = numpy.array([[float(a) for a in row] for row in self.coefficients.rows()])
         self.bound = ZZ(bound)
         self.volume = float(volume)
         b = self.bound.nbits()
-        self.target = QQ(2)**(-2 * b - 30)
-        self.rho = QQ(2)**(-b - 20)
-        self.bits = 2 * b + 70
+        # g = 2^-e, and e = 0 without boxes
+        e = 0 if gap is None else ZZ(QQ(gap).denominator()).nbits() - 1
+        rho = max(b + 20, e + 12)
+        target = max(2 * b + 30, rho + 11)
+        self.rho = QQ(2)**-rho
+        self.target = QQ(2)**-target
+        self.bits = target + e + 40
+        # the half-length of the tubes near a box is about their distance to the singular point
+        self.min_eps = QQ(2)**(-max(30, e + 8))
         self.RIF = RealIntervalField(self.bits + 64)
         self.ring = PolynomialRing(QQ, 's')
 
-    def cover(self, points):
+    def cover(self, points, boxes=()):
         r"""
-        Return tubes whose arcs cover the components of the real locus that contain some points.
+        Return tubes whose arcs cover the components of the real locus that contain some points,
+        outside some boxes.
 
         INPUT:
 
         - ``points`` -- a list of real points of the curve, as lists of algebraic numbers
 
-        OUTPUT: a list of tubes, see :class:`_Tube`, such that every point of ``points`` and
-        both ends of every arc lie in the interior of one of the tubes. So the arcs cover the
+        - ``boxes`` -- a list of boxes, see :class:`_Box` (default: no boxes)
+
+        OUTPUT: a list of tubes, see :class:`_Tube`, such that every point of ``points``, every
+        real point of the curve on the boundary of a box and both ends of every arc lie in the
+        interior of one of the tubes or of one of the boxes. So the arcs and the boxes cover the
         components of the real locus that contain one of ``points``, see :func:`elkies_points`.
 
         The components are traced one by one: a new tube is centred at half its length ahead of
         an end of an arc that is not covered yet, or at the end itself if the tube does not
-        contain it.
+        contain it, or if the point ahead lies in a box.
 
         EXAMPLES::
 
@@ -2787,13 +3347,24 @@ class _RealLocus:
         """
         R = self.RIF
         tubes = []
-        stack = [([R(a) for a in P], [QQ(R(a).center()) for a in P], None, None) for P in reversed(points)]
+        seeds = list(points) + [P for box in boxes for P in box.boundary]
+        stack = [([R(a) for a in P], [QQ(R(a).center()) for a in P], None, None) for P in reversed(seeds)]
         while stack:
             V, center, direction, end = stack.pop()
+            if any(box.interior(V) for box in boxes):
+                continue
             if any(T.contains(V) for T in tubes if T.near(V)):
                 continue
-            T = _Tube(self, center, direction)
-            if not T.contains(V) and end is not None:
+            T = None
+            if end is None:
+                T = _Tube(self, center, direction)
+            elif not any(box.interior([R(a) for a in center]) for box in boxes):
+                # the point ahead can be far from the curve near a singular point
+                try:
+                    T = _Tube(self, center, direction)
+                except ValueError:
+                    pass
+            if (T is None or not T.contains(V)) and end is not None:
                 T = _Tube(self, end, direction)
             if not T.contains(V):
                 raise RuntimeError("a tube does not contain its centre")
@@ -2826,22 +3397,30 @@ class _Tube:
     ALGORITHM:
 
     Let `G = A F` be `n - 1` linear combinations of the equations `F` such that `J_G(c) N` is
-    about the identity, where `J_G` is the matrix of the derivatives of `G`. Newton's method gives
-    the polynomial `q` of degree :data:`TUBE_DEGREE` such that `G(c + s\tau + N q(s))` vanishes to
-    this degree, and a matrix `Y(s)` of polynomials that is about the inverse of `J_G(c + s\tau +
-    N q(s)) N`. Let
+    about the identity, where `J_G` is the matrix of the derivatives of `G`. Newton's method with
+    floats gives a polynomial `q` of degree :data:`TUBE_DEGREE` such that `G(c + s\tau + N q(s))`
+    vanishes to this degree up to rounding errors, and a matrix `Y(s)` of polynomials that is
+    about the inverse of `J_G(c + s\tau + N q(s)) N`. The corrections `q \leftarrow q - Y G(c +
+    s\tau + N q)`, with the exact values of `G` truncated at this degree, make these values
+    smaller than the precision of the tube. Let
 
     .. MATH::
 
         \Phi_s(w) = w - Y(s) G(c + s \tau + N (q(s) + w)).
 
-    The Taylor expansion of `G` in `w` is a polynomial in `s` and `w`, and `|h(s)| \le \sum_a |h_a|
-    \epsilon^a` for a polynomial `h(s) = \sum_a h_a s^a` and `|s| \le \epsilon`. This gives rational
-    numbers `T_0 \ge \|\Phi_s(0)\|_\infty` and `\kappa \ge \|I - Y(s) J_G(c + s\tau + N(q(s) + w))
-    N\|_\infty` for all `|s| \le \epsilon` and `\|w\|_\infty \le \rho`. If `\kappa \le 1/2` and
-    `T_0 \le (1 - \kappa) \rho/4`, then `\Phi_s` is a contraction of the ball `\|w\|_\infty \le
-    \rho`, so `G` has a unique zero `w(s)` in it, and `\|w(s)\|_\infty \le \eta = T_0/(1 -
-    \kappa)`. The half-length `\epsilon` is halved until this holds and `\eta` is small enough.
+    We have `|h(s)| \le \sum_a |h_a| \epsilon^a` for a polynomial `h(s) = \sum_a h_a s^a` and `|s|
+    \le \epsilon`. This gives numbers `T_0 \ge \|\Phi_s(0)\|_\infty` and `\kappa \ge \|I - Y(s)
+    J_G(c + s\tau + N(q(s) + w)) N\|_\infty` for all `|s| \le \epsilon` and `\|w\|_\infty \le
+    \rho`: `T_0` from the exact values of `G`, and `\kappa` from the products with `Y(s)` computed
+    with floats, with a bound for their rounding errors, and from a bound for the change of the
+    derivatives in `w`, with the polynomials whose coefficients are the absolute values of those
+    of the derivatives of `F`. The matrix `Y(s)` can be any matrix: it is only needed that
+    `\kappa` is small. If `\kappa \le 1/2` and `T_0 \le (1 - \kappa) \rho/4`, then `\Phi_s` is a
+    contraction of the ball `\|w\|_\infty \le \rho`, so `G` has a unique zero `w(s)` in it, and
+    `\|w(s)\|_\infty \le \eta = T_0/(1 - \kappa)`. The half-length `\epsilon` is halved until this
+    holds and `\eta` is small enough. The computations are done in the variable `u = s/\sigma`,
+    where `\sigma` is about the radius of convergence of `q`, so that the coefficients have about
+    the same size.
 
     EXAMPLES::
 
@@ -2870,7 +3449,6 @@ class _Tube:
         S = real.ring
         s = S.gen()
         bits = real.bits
-        x = real.gens
         k = self.k = max(range(n + 1), key=lambda i: abs(center[i]))
         others = self.others = [i for i in range(n + 1) if i != k]
         c = self.c = [_round(QQ(a) / QQ(center[k]), bits) for a in center]
@@ -2878,7 +3456,7 @@ class _Tube:
         point = [float(a) for a in c]
         J = numpy.array([[f(*point) for f in row] for row in real.jacobian])[:, others]
         _, sigma, Vt = numpy.linalg.svd(J)
-        if len(sigma) < n - 1 or not sigma[n - 2] > 1e-10 * sigma[0]:
+        if len(sigma) < n - 1 or not sigma[n - 2] > 1e-14 * sigma[0]:
             raise ValueError("the curve seems to be singular at a real point")
         t = Vt[n - 1]
         if direction is not None and sum(t[i] * direction[o] for i, o in enumerate(others)) < 0:
@@ -2888,97 +3466,133 @@ class _Tube:
         tau = self.tau = [QQ.zero()] * (n + 1)
         N = self.N = [[QQ.zero()] * (n + 1) for _ in range(n - 1)]
         for i, o in enumerate(others):
-            tau[o] = _round(QQ(float(t[i])), 40)
+            tau[o] = _round_float(t[i], 40)
             for j in range(n - 1):
-                N[j][o] = _round(QQ(float(normal[j][i])), 40)
-        G = [sum(_round(QQ(float(Af[r][i])), 40) * f for i, f in enumerate(real.equations)) for r in range(n - 1)]
-        # the derivatives of the equations in the directions of the complement
-        H = []
-        for g in G:
-            Hl = {(0,) * (n - 1): g}
-            for beta in sorted(_multi_indices(n - 1, g.degree()), key=sum)[1:]:
-                j = next(i for i in range(n - 1) if beta[i])
-                f = Hl[tuple(b - (i == j) for i, b in enumerate(beta))]
-                Hl[beta] = sum(N[j][a] * f.derivative(x[a]) for a in range(n + 1) if N[j][a])
-            H.append(Hl)
-        units = [tuple(int(i == j) for i in range(n - 1)) for j in range(n - 1)]
-        D1 = [Hl[u] for Hl in H for u in units]
-        # Newton's method for the point
-        v = [QQ.zero()] * (n - 1)
+                N[j][o] = _round_float(normal[j][i], 40)
+        A = [[_round_float(a, 40) for a in row] for row in Af]
+        # the coefficients of G = A F on the monomials, see _RealLocus, and those of the derivatives
+        # of G in the directions of the complement: CJ[r, j] belongs to the derivative of G_r in the
+        # direction N_j
+        Af = numpy.array([[float(a) for a in row] for row in A])
+        Nf = numpy.array([[float(a) for a in row] for row in N])
+        CG = matrix(QQ, A) * real.coefficients
+        CGf = Af @ real.float_coefficients
+        CJ = numpy.einsum('ri,ial,ja->rjl', Af, real.derivatives, Nf)
+        tree, lower, D = real.tree, real.lower, TUBE_DEGREE
+        L = D + 1
+        # Newton's method for the point, with floats
+        base = numpy.array([[float(a), float(b)] for a, b in zip(c, tau)])
+        v = numpy.zeros(n - 1)
         for _ in range(100):
-            z = [c[a] + sum(N[j][a] * v[j] for j in range(n - 1)) for a in range(n + 1)]
-            M = matrix(QQ, n - 1, n - 1, [d(*z) for d in D1])
-            dv = M.solve_right(vector(QQ, [g(*z) for g in G]))
-            v = [_round(v[j] - dv[j], bits) for j in range(n - 1)]
-            if max(abs(a) for a in dv) < QQ(2)**(-bits):
+            values = _point_monomials(base[:, 0] + Nf.T @ v, tree)
+            try:
+                dv = numpy.linalg.solve(numpy.tensordot(CJ, values[:lower], axes=(2, 0)), CGf @ values)
+            except numpy.linalg.LinAlgError:
+                raise ValueError("Newton's method does not converge")
+            v -= dv
+            if not numpy.isfinite(v).all():
+                raise ValueError("Newton's method does not converge")
+            if abs(dv).max() <= 1e-14 * (1 + abs(v).max()):
                 break
         else:
             raise ValueError("Newton's method does not converge")
-        # Newton's method for the power series and the inverse of the derivative
-        D = TUBE_DEGREE
-        M = M.inverse()
-        Y = [[S(_round(M[i, j], bits)) for j in range(n - 1)] for i in range(n - 1)]
-        V = [S(a) for a in v]
-        e, done = 1, False
+        values = _point_monomials(base[:, 0] + Nf.T @ v, tree)
+        Y0 = numpy.linalg.inv(numpy.tensordot(CJ, values[:lower], axes=(2, 0)))
+        # Newton's method for the power series and the inverse of the derivative, with floats, in the
+        # variable s/2^-e; e is increased if the coefficients are too large for floats
+        e = 2
         while True:
-            e = min(2 * e, D + 1)
-            z = [c[a] + tau[a] * s + sum(N[j][a] * V[j] for j in range(n - 1)) for a in range(n + 1)]
-            values = _evaluate(G + D1, z, e)
-            JY = _product([values[n - 1 + (n - 1) * r:n - 1 + (n - 1) * (r + 1)] for r in range(n - 1)], Y, e)
-            Y = _product(Y, [[(2 if i == j else 0) - JY[i][j] for j in range(n - 1)] for i in range(n - 1)], e)
-            Y = [[_round_polynomial(f, bits) for f in row] for row in Y]
-            if done:
+            V, Y = _series_newton(base * [1.0, 2.0**-e], Nf, CGf, CJ, tree, lower, v, Y0, L)
+            if numpy.isfinite(V).all() and numpy.isfinite(Y).all() and max(abs(V).max(), abs(Y).max()) < 2.0**400:
                 break
-            V = [_round_polynomial(V[j] - sum(Y[j][r]._mul_trunc_(values[r], e) for r in range(n - 1)), bits)
-                 for j in range(n - 1)]
-            done = e == D + 1
-        self.q = V
-        P = self.P = [c[a] + tau[a] * s + sum(N[j][a] * V[j] for j in range(n - 1)) for a in range(n + 1)]
-        # the bounds for the contraction mapping theorem
-        keys = [(r, beta) for r, Hl in enumerate(H) for beta in Hl]
-        h = [{} for _ in H]
-        for (r, beta), f in zip(keys, _evaluate([H[r][beta] for r, beta in keys], P)):
-            h[r][beta] = f
-
-        def absolute(f):
-            return S([abs(a) for a in f.list()])
-
-        rho = real.rho
-        T0 = [absolute(sum(Y[i][r] * h[r][(0,) * (n - 1)] for r in range(n - 1))) for i in range(n - 1)]
-        K = [[S.zero()] * (n - 1) for _ in range(n - 1)]
-        for nu in _multi_indices(n - 1, max(g.degree() for g in G) - 1):
-            weight = rho**sum(nu) / _factorial(nu)
-            for i in range(n - 1):
-                for j in range(n - 1):
-                    beta = tuple(b + (m == j) for m, b in enumerate(nu))
-                    f = sum(Y[i][r] * h[r][beta] for r in range(n - 1) if beta in h[r])
-                    if i == j and not any(nu):
-                        f = 1 - f
-                    K[i][j] += weight * absolute(S(f))
-        # the half-length
-        sizes = [max(abs(V[j][a]) for j in range(n - 1)) for a in range(D + 1)]
-        radii = [float(sizes[a])**(-1 / a) for a in range(D // 2, D + 1) if sizes[a]]
-        if min([0.5] + radii) == 0:
-            # the coefficients are too large for floats, so the centre is a singular point
-            raise ValueError("the curve seems to be singular at a real point")
-        eps = QQ(2)**floor(log2(min([0.5] + radii) / 2))
-        while True:
-            eta = max(f(eps) for f in T0)
-            kappa = max(sum(f(eps) for f in row) for row in K)
-            if kappa <= QQ(1) / 2 and eta <= min(real.target, (1 - kappa) * rho / 4):
-                break
-            eps /= 2
-            if eps < QQ(2)**(-30):
+            e += 16
+            if e > 100:
                 raise ValueError("the curve seems to be singular at a real point")
+        # the half-length sigma = 2^-e0, from the radius of convergence of q
+        sizes = abs(V).max(axis=0)
+        e0 = 1 - floor(min([-1.0] + [-log2(sizes[a]) / a - e for a in range(D // 2, D + 1) if sizes[a] > 0]))
+        powers = 2.0 ** ((e - e0) * numpy.arange(L))
+        V, Y = V * powers, Y * powers
+        # from now on, the polynomials are in the variable u = s/sigma
+        sigma = QQ(2)**-e0
+        unit = 2.0**bits
+
+        def exact(f):
+            return S([int(a) for a in numpy.floor(f * unit)]) / 2**bits
+
+        q = [exact(V[j]) for j in range(n - 1)]
+        line = [c[a] + tau[a] * sigma * s for a in range(n + 1)]
+        # the corrections with the exact values of G, until they are small for |u| <= 1; then the
+        # values of G are computed without truncation, for the bounds
+        full = False
+        for _ in range(8):
+            P = [line[a] + sum(N[j][a] * q[j] for j in range(n - 1) if N[j][a]) for a in range(n + 1)]
+            values = _exact_values(CG, P, tree, None if full else L)
+            residual = numpy.array([g.truncate(L).padded_list(L) for g in values], dtype=float)
+            small = abs(residual).sum(axis=1).max() <= float(real.target) / 1024
+            if small and full:
+                break
+            if not small:
+                dV = _series_product(Y, residual[:, None, :], L)[:, 0, :]
+                q = [q[j] - exact(dV[j]) for j in range(n - 1)]
+            full = True
+        else:
+            raise ValueError("Newton's method does not converge")
+        # the bounds for the contraction mapping theorem for |u| <= 2^-h, with floats; they are upper
+        # bounds after the factor up and the term 10^-300, which are much larger than the rounding
+        # errors, and the errors of the products are bounded by 10^-10 times those of the absolute values
+        up = 1 + 1e-10
+        Pf = numpy.array([f.padded_list(L) for f in P], dtype=float)
+        LG, LJ = real.degree * D + 1, (real.degree - 1) * D + 1
+        Gf = numpy.array([g.padded_list(LG) for g in values], dtype=float)
+        Jf = numpy.tensordot(CJ, _series_monomials(Pf, tree[:lower - 1], LJ), axes=(2, 0))
+        CJabs = numpy.einsum('ri,ial,ja->rjl', abs(Af), abs(real.derivatives), abs(Nf))
+        Jabs = numpy.tensordot(CJabs, _series_monomials(abs(Pf), tree[:lower - 1], LJ), axes=(2, 0))
+        E = -_series_product(Y, Jf, L + LJ - 1)
+        E[:, :, 0] += numpy.eye(n - 1)
+        E = abs(E) + 1e-10 * _series_product(abs(Y), Jabs, L + LJ - 1)
+        T = (abs(_series_product(Y, Gf[:, None, :], L + LG - 1))
+             + 1e-10 * _series_product(abs(Y), abs(Gf)[:, None, :], L + LG - 1))[:, 0, :]
+        # the change of the derivatives of F for |w| <= rho: Delta[i, a] bounds that of the
+        # derivative of F_i in x_a, with the bounds pi of the coordinates of the arc
+        rho = real.rho
+        nu = abs(Nf).sum(axis=0)
+        DF = abs(real.derivatives)
+        h = 0
+        while True:
+            eps = sigma / 2**h
+            if eps < real.min_eps:
+                raise ValueError("the curve seems to be singular at a real point")
+            weights = 2.0 ** (-h * numpy.arange(max(E.shape[2], T.shape[1])))
+
+            def norm(f):
+                return (f * weights[:f.shape[-1]]).sum(axis=-1) * up + 1e-300
+
+            Yn = norm(abs(Y))
+            pi = norm(abs(Pf))
+            F0 = numpy.tensordot(DF, _point_monomials(pi, tree[:lower - 1]), axes=(2, 0))
+            F1 = numpy.tensordot(DF, _point_monomials((pi + float(rho) * nu) * up, tree[:lower - 1]), axes=(2, 0))
+            Delta = numpy.maximum(F1 * up - F0 / up, 0)
+            Gamma = numpy.einsum('ri,ia,ja->rj', abs(Af), Delta, abs(Nf)) * up
+            T0 = float(norm(T).max() * up)
+            kappa = float((norm(E) + Yn @ Gamma).sum(axis=1).max() * up)
+            if kappa <= 0.5 and QQ(T0) <= min(real.target, (1 - QQ(kappa)) * rho / 4):
+                break
+            h += 1
         self.eps = eps
-        self.eta = _power_of_two(eta / (1 - kappa))
+        self.eta = _power_of_two(QQ(T0) / (1 - QQ(kappa)))
+        # the polynomials in the variable s
+        scale = [QQ(2)**(e0 * a) for a in range(L)]
+        V = self.q = [S([a * b for a, b in zip(f.padded_list(L), scale)]) for f in q]
+        self.P = [c[a] + tau[a] * s + sum(N[j][a] * V[j] for j in range(n - 1)) for a in range(n + 1)]
         # the data for interval arithmetic
         R = real.RIF
         M = matrix(QQ, [[tau[o]] + [N[j][o] for j in range(n - 1)] for o in others]).inverse()
         self._inverse = [[R(M[i, j]) for j in range(n)] for i in range(n)]
         self._q = [[R(a) for a in f.list()] for f in V]
         self._eps, self._rho = R(eps), R(rho)
-        self._radius = float(eps) + (n - 1) * (float(max(absolute(f)(eps) for f in V)) + float(rho)) + 1e-12
+        qn = norm(abs(numpy.array([f.padded_list(L) for f in q], dtype=float))).max()
+        self._radius = float(eps) + (n - 1) * (float(qn) + float(rho)) + 1e-12
 
     def near(self, V):
         r"""
@@ -3247,88 +3861,207 @@ def _osculating(p, n):
     raise ValueError("the vectors do not span the space")
 
 
-def _evaluate(polynomials, z, e=None):
+def _series_product(A, B, e):
     r"""
-    Return the values of polynomials at power series.
+    Return the product of two matrices of power series with float coefficients, truncated at the
+    degree `e`.
 
     INPUT:
 
-    - ``polynomials`` -- a list of polynomials in `n + 1` variables over `\QQ`
+    - ``A``, ``B`` -- numpy arrays of shapes `(p, q, l)` and `(q, r, l')`; the last index is the
+      degree
 
-    - ``z`` -- a list of `n + 1` univariate polynomials over `\QQ`
+    - ``e`` -- positive integer
+
+    OUTPUT: the numpy array of shape `(p, r, e)` of the coefficients of degree less than `e` of the
+    product
+
+    EXAMPLES::
+
+        sage: import numpy
+        sage: from modsym_gl2.points import _series_product
+        sage: A = numpy.array([[[1.0, 1.0]]])
+        sage: _series_product(A, A, 3), _series_product(A, A, 2)
+        (array([[[1., 2., 1.]]]), array([[[1., 2.]]]))
+    """
+    p, q, la = A.shape
+    r, lb = B.shape[1], B.shape[2]
+    la, lb = min(la, e), min(lb, e)
+    T = numpy.zeros((q, la, r, e))
+    for i in range(la):
+        w = min(lb, e - i)
+        T[:, i, :, i:i + w] = B[:, :, :w]
+    return (A[:, :, :la].reshape(p, q * la) @ T.reshape(q * la, r * e)).reshape(p, r, e)
+
+
+def _series_monomials(Z, tree, e):
+    r"""
+    Return the values of monomials at power series with float coefficients, truncated at the degree
+    `e`.
+
+    INPUT:
+
+    - ``Z`` -- a numpy array of shape `(n + 1, l)`; the coefficients of `n + 1` power series
+
+    - ``tree`` -- a list of pairs `(p, a)`: the monomial with the index `i \ge 1` is the product of
+      the monomial with the index `p < i` and the variable `x_a`, and the monomial with the index
+      `0` is `1`, see :class:`_RealLocus`
+
+    - ``e`` -- positive integer
+
+    OUTPUT: the numpy array of the coefficients of the values, one row for each monomial
+
+    EXAMPLES:
+
+    The monomials `1, x, y, x^2, xy` at `x = 1 + s` and `y = s`::
+
+        sage: import numpy
+        sage: from modsym_gl2.points import _series_monomials
+        sage: Z = numpy.array([[1.0, 1.0], [0.0, 1.0]])
+        sage: _series_monomials(Z, [(0, 0), (0, 1), (1, 0), (1, 1)], 3)
+        array([[1., 0., 0.],
+               [1., 1., 0.],
+               [0., 1., 0.],
+               [1., 2., 1.],
+               [0., 1., 1.]])
+    """
+    values = numpy.zeros((len(tree) + 1, e))
+    values[0, 0] = 1.0
+    for i, (p, a) in enumerate(tree, 1):
+        values[i] = numpy.convolve(values[p], Z[a])[:e]
+    return values
+
+
+def _point_monomials(y, tree):
+    r"""
+    Return the values of monomials at a point, as floats.
+
+    INPUT:
+
+    - ``y`` -- a list of `n + 1` floats
+
+    - ``tree`` -- the monomials, see :func:`_series_monomials`
+
+    EXAMPLES:
+
+    The monomials `1, x, y, x^2, xy` at `(2, 3)`::
+
+        sage: from modsym_gl2.points import _point_monomials
+        sage: _point_monomials([2.0, 3.0], [(0, 0), (0, 1), (1, 0), (1, 1)])
+        array([1., 2., 3., 4., 6.])
+    """
+    values = [1.0]
+    for p, a in tree:
+        values.append(values[p] * y[a])
+    return numpy.array(values)
+
+
+def _series_newton(base, N, CG, CJ, tree, lower, v, Y0, L):
+    r"""
+    Return power series that parametrize the zeros of polynomials near a point, with floats.
+
+    INPUT:
+
+    - ``base`` -- a numpy array of shape `(n + 1, 2)`; its columns are a point `c` and a vector
+      `\tau`
+
+    - ``N`` -- a numpy array of shape `(m, n + 1)`; its rows are vectors `N_j`
+
+    - ``CG`` -- a numpy array of shape `(m, M)`; its rows are the coefficients of polynomials
+      `G_1, \ldots, G_m` on the monomials of ``tree``, see :func:`_series_monomials`
+
+    - ``CJ`` -- a numpy array of shape `(m, m, l)`; the coefficients of the derivative of `G_r` in
+      the direction `N_j` on the first ``lower`` `= l` monomials
+
+    - ``v`` -- a numpy array of length `m` such that `c + \sum_j v_j N_j` is a zero of the
+      polynomials
+
+    - ``Y0`` -- the inverse of the matrix of the derivatives at this zero
+
+    - ``L`` -- integer at least `2`
+
+    OUTPUT: a pair ``(V, Y)`` of numpy arrays of shapes `(m, L)` and `(m, m, L)`; the coefficients
+    of power series `V_j(s)` such that the values of the polynomials at `c + s \tau + \sum_j V_j(s)
+    N_j` vanish to the degree `L - 1`, and those of the inverse `Y(s)` of the matrix of the
+    derivatives there, up to rounding errors
+
+    ALGORITHM:
+
+    Newton's method doubles the number of correct coefficients of `V` in each step, and also those
+    of `Y`, with `Y \leftarrow Y (2 - J Y)`.
+
+    EXAMPLES:
+
+    The circle `x^2 + y^2 = 1` near `(1, 0)`, with `\tau = (0, 1)` and `N_1 = (1, 0)`: the power
+    series is `\sqrt{1 - s^2} - 1 = -s^2/2 - s^4/8 - \cdots`::
+
+        sage: import numpy
+        sage: from modsym_gl2.points import _series_newton
+        sage: tree = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 1)]
+        sage: CG = numpy.array([[-1.0, 0, 0, 1, 0, 1]])
+        sage: CJ = numpy.array([[[0.0, 2, 0]]])
+        sage: base = numpy.array([[1.0, 0.0], [0.0, 1.0]])
+        sage: V, Y = _series_newton(base, numpy.array([[1.0, 0.0]]), CG, CJ, tree, 3, numpy.zeros(1),
+        ....:                       numpy.array([[0.5]]), 6)
+        sage: [QQ(round(float(a), 10)) for a in V[0]]
+        [0, 0, -1/2, 0, -1/8, 0]
+        sage: [QQ(round(float(a), 10)) for a in Y[0, 0]]
+        [1/2, 0, 1/4, 0, 3/16, 0]
+    """
+    m = len(v)
+    Z0 = numpy.zeros((base.shape[0], L))
+    Z0[:, :2] = base
+    V = numpy.zeros((m, L))
+    V[:, 0] = v
+    Y = numpy.zeros((m, m, L))
+    Y[:, :, 0] = Y0
+    two = numpy.zeros((m, m, L))
+    two[:, :, 0] = 2 * numpy.eye(m)
+    e = 1
+    while e < L:
+        e2 = min(2 * e, L)
+        values = _series_monomials(Z0[:, :e2] + N.T @ V[:, :e2], tree, e2)
+        if e > 1:
+            J = numpy.tensordot(CJ, values[:lower, :e], axes=(2, 0))
+            Y[:, :, :e] = _series_product(Y, two[:, :, :e] - _series_product(J, Y, e), e)
+        V[:, :e2] -= _series_product(Y, (CG @ values)[:, None, :], e2)[:, 0, :]
+        e = e2
+    J = numpy.tensordot(CJ, _series_monomials(Z0 + N.T @ V, tree, L)[:lower], axes=(2, 0))
+    return V, _series_product(Y, two - _series_product(J, Y, L), L)
+
+
+def _exact_values(C, Z, tree, e=None):
+    r"""
+    Return the values of polynomials at power series over `\QQ`.
+
+    INPUT:
+
+    - ``C`` -- a matrix over `\QQ`; its rows are the coefficients of the polynomials on the
+      monomials of ``tree``, see :func:`_series_monomials`
+
+    - ``Z`` -- a list of univariate polynomials over `\QQ`
 
     - ``e`` -- positive integer or ``None`` (default); if given, then the values are truncated at
       the degree `e`
 
     The monomials are computed once for all polynomials.
 
-    EXAMPLES::
+    EXAMPLES:
 
-        sage: from modsym_gl2.points import _evaluate
-        sage: R.<x, y> = QQ[]
+    The values of `x^2 + y` and `xy` at `x = 1 + s` and `y = s^2`::
+
+        sage: from modsym_gl2.points import _exact_values
         sage: S.<s> = QQ[]
-        sage: _evaluate([x^2 + y, x*y], [1 + s, s^2]), _evaluate([x^2 + y, x*y], [1 + s, s^2], 2)
+        sage: C = matrix(QQ, [[0, 0, 1, 1, 0], [0, 0, 0, 0, 1]])
+        sage: tree = [(0, 0), (0, 1), (1, 0), (1, 1)]
+        sage: _exact_values(C, [1 + s, s^2], tree), _exact_values(C, [1 + s, s^2], tree, 2)
         ([2*s^2 + 2*s + 1, s^3 + s^2], [2*s + 1, 0])
     """
-    S = z[0].parent()
-    cache = {(0,) * len(z): S.one()}
-
-    def monomial(exponents):
-        m = cache.get(exponents)
-        if m is None:
-            i = next(i for i, a in enumerate(exponents) if a)
-            m = monomial(exponents[:i] + (exponents[i] - 1,) + exponents[i + 1:])
-            m = m * z[i] if e is None else m._mul_trunc_(z[i], e)
-            cache[exponents] = m
-        return m
-
-    return [sum((c * monomial(tuple(a)) for a, c in f.dict().items()), S.zero()) for f in polynomials]
-
-
-def _product(A, B, e):
-    r"""
-    Return the product of two matrices of univariate polynomials, truncated at the degree `e`.
-
-    EXAMPLES::
-
-        sage: from modsym_gl2.points import _product
-        sage: S.<s> = QQ[]
-        sage: _product([[1 + s, s]], [[s], [S(1)]], 2)
-        [[2*s]]
-    """
-    return [[sum((A[i][r]._mul_trunc_(B[r][j], e) for r in range(len(B))), A[0][0].parent().zero())
-             for j in range(len(B[0]))] for i in range(len(A))]
-
-
-def _multi_indices(k, d):
-    r"""
-    Return the multi-indices of length `k` and degree at most `d`.
-
-    EXAMPLES::
-
-        sage: from modsym_gl2.points import _multi_indices
-        sage: _multi_indices(2, 2)
-        [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]
-    """
-    if k == 0:
-        return [()]
-    return [(i,) + b for i in range(d + 1) for b in _multi_indices(k - 1, d - i)]
-
-
-def _factorial(nu):
-    r"""
-    Return the factorial `\nu! = \prod_i \nu_i!` of a multi-index `\nu`.
-
-    EXAMPLES::
-
-        sage: from modsym_gl2.points import _factorial
-        sage: _factorial((2, 3))
-        12
-    """
-    result = 1
-    for a in nu:
-        result *= factorial(a)
-    return result
+    S = Z[0].parent()
+    monomials = [S.one()]
+    for p, a in tree:
+        monomials.append(monomials[p] * Z[a] if e is None else monomials[p]._mul_trunc_(Z[a], e))
+    return [sum((c * monomials[i] for i, c in row.dict().items()), S.zero()) for row in C.rows()]
 
 
 def _round(a, bits):
@@ -3344,19 +4077,20 @@ def _round(a, bits):
     return QQ((QQ(a) * 2**bits).floor()) / 2**bits
 
 
-def _round_polynomial(f, bits):
+def _round_float(a, bits):
     r"""
-    Return the polynomial whose coefficients are those of a polynomial over `\QQ`, rounded down to
-    multiples of `2^{-bits}`.
+    Return the largest multiple of `2^{-bits}` that is at most a float.
+
+    The float is not converted to a rational number first: ``QQ(a)`` would compute the simplest
+    rational number near ``a``, with continued fractions, which is much slower.
 
     EXAMPLES::
 
-        sage: from modsym_gl2.points import _round_polynomial
-        sage: S.<s> = QQ[]
-        sage: _round_polynomial(1/3 + s/5, 4)
-        3/16*s + 5/16
+        sage: from modsym_gl2.points import _round_float
+        sage: _round_float(0.3, 4), _round_float(-0.3, 4)
+        (1/4, -5/16)
     """
-    return f.parent()((f.numerator() * 2**bits) // f.denominator()) / 2**bits
+    return ZZ(floor(float(a) * 2.0**bits)) / ZZ(2)**bits
 
 
 def _bound(f, eps):

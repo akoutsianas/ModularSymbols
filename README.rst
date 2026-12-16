@@ -872,10 +872,11 @@ proven:
   its short vectors. For a curve in ℙⁿ, the running time is about B^(2/n).
 
 - ``'elkies'``: the method of Elkies [El]_ with the real place. Tubes around arcs cover the
-  real locus; interval arithmetic and the contraction mapping theorem prove that they contain
-  the whole real locus. The points near a short arc lie in a lattice, as above. The running
-  time is about B^(2/n), too, but with a larger constant; it is an independent check of the
-  p-adic method.
+  real locus, except for small boxes around the real singular points, whose points are
+  enumerated directly; interval arithmetic and the contraction mapping theorem prove that the
+  tubes and the boxes contain the whole real locus. The points near a short arc lie in a
+  lattice, as above. The running time is about B^(2/n), too, but with a larger constant; it is
+  an independent check of the p-adic method.
 
 The algorithm ``'sieve'`` is the function ``sieve`` of Sage, which ``X.rational_points(bound=B)``
 uses; its running time is about B². The curve X_D₁₀(11) has no rational points up to the
@@ -904,14 +905,16 @@ which 17 is inert::
     True
 
 The function ``rational_points`` of the module ``points.py`` takes any hyperelliptic curve
-over ℚ, and any curve in a projective space over ℚ. The p-adic method needs a curve that has
-no component in a hyperplane x₁ = a x₀, and the method of Elkies needs a reduced curve whose
-real points are smooth, except for isolated points. Otherwise they raise an error, and the
-algorithm ``'sieve'`` or a change of coordinates helps::
+over ℚ, and any curve in a projective space over ℚ, also a reducible or singular one. The p-adic
+method accepts every curve and every prime number: modulo 17 the curve u⁴ + v⁴ = 17w⁴ is the
+union of four lines v = a u, and the points modulo 17 are still found. The method of Elkies
+accepts every reduced curve; around the real singular points it enumerates the points in small
+boxes, and the two real points where the line and the conic below cross are not rational::
 
     sage: from modsym_gl2.points import rational_points
     sage: R.<u, v, w> = QQ[]
-    sage: rational_points(Curve(u^4 + v^4 - 17*w^4), 100, algorithm='elkies')
+    sage: C = Curve(u^4 + v^4 - 17*w^4)
+    sage: points = rational_points(C, 100, algorithm='elkies'); points
     [(-2 : -1 : 1),
      (-2 : 1 : 1),
      (-1 : -2 : 1),
@@ -920,6 +923,11 @@ algorithm ``'sieve'`` or a change of coordinates helps::
      (1 : 2 : 1),
      (2 : -1 : 1),
      (2 : 1 : 1)]
+    sage: rational_points(C, 100, primes=[17]) == points
+    True
+    sage: D = Curve((u - w)*(u^2 + v^2 - 3*w^2))
+    sage: rational_points(D, 100, algorithm='elkies') == rational_points(D, 100)
+    True
 
 Points over number fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1458,8 +1466,9 @@ What you should know
   ``hyperelliptic_model``, and the height depends on the model. On a canonical model in ℙⁿ,
   where n = g - 1, the running time grows like B^(2/n), so the bound can be much larger for
   curves of higher genus: a bound of 10⁴ takes about ten seconds for a plane quartic, and
-  one second for a curve of genus six. The method of Elkies needs a model whose real points
-  are smooth, except for isolated points.
+  one second for a curve of genus six. The method of Elkies needs a reduced model, and it is
+  slower: a bound of 1000 takes some seconds on canonical models of genus three to eight, for
+  example three seconds for X_ns⁺(17) and seven seconds for X_ns⁺(19), of genus eight.
 
 - Some methods of Sage make no sense for a general group, for example
   ``new_submodule``. They raise an error.

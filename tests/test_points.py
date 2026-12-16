@@ -9,17 +9,17 @@ method is compared with the enumeration of Sage, and with the points of degree t
 X_D10(11). The bounds for the heights are small, so that the tests are fast.
 """
 
-from itertools import product
+from itertools import combinations, product
 from random import Random
 
 import pytest
-from sage.all import GF, QQ, ZZ, AffineSpace, Gamma0, HyperellipticCurve, NumberField, PolynomialRing, ProjectiveSpace, QuadraticField, RealField, gcd, identity_matrix, matrix, oo, vector
+from sage.all import AA, GF, QQ, ZZ, AffineSpace, Gamma0, HyperellipticCurve, NumberField, PolynomialRing, ProjectiveSpace, QuadraticField, RealField, gcd, identity_matrix, matrix, oo, vector
 from sage.schemes.projective.projective_rational_point import sieve
 from test_lmfdb import POINTS, group, label, maps_to_our_model
 from test_mordell_weil import D10
 
 from modsym_gl2.all import Gamma_ns_plus, GammaG
-from modsym_gl2.points import _LatticeSearch, elkies_points, padic_points, rational_points, ratpoints
+from modsym_gl2.points import _critical_values, _Equations, _LatticeSearch, _projection, _real_points, _smooth_modulo, elkies_points, padic_points, rational_points, ratpoints
 
 
 def normalize(P, hyperelliptic=False, genus=None):
@@ -198,25 +198,18 @@ def test_acnode_in_a_critical_fibre(M):
 
 
 def test_reducible_curves():
-    "Components are allowed, but the method of Elkies needs real points that are not singular."
+    "Components are allowed, also if they cross at real points, which are not rational here."
     C = P2.subscheme((X - Z) * (X**2 + Y**2 - 3 * Z**2))
     expected = sieve(C, 10)
-    assert len(expected) > 20 and padic_points(C, 10) == expected
-    with pytest.raises(ValueError, match="singular at a real point"):
-        elkies_points(C, 10)
+    assert len(expected) > 20 and padic_points(C, 10) == expected and elkies_points(C, 10) == expected
     # a line in the real locus: its tubes lie in a plane, and the forms that vanish on the plane
     # have bounds that come only from the rounding errors
     C = P2.subscheme((X + Y) * (6 * X**2 - 11 * X * Y - 6 * Y**2 - X * Z - 7 * Y * Z + 3 * Z**2))
-    assert len(sieve(C, 10)) > 100 and elkies_points(C, 10) == sieve(C, 10)
-    with pytest.raises(ValueError, match="hyperplanes"):
-        padic_points(C, 10)
-    # a component in a hyperplane x_1 = a x_0 is not accepted by the p-adic method
-    with pytest.raises(ValueError, match="hyperplanes"):
-        padic_points(P2.subscheme((X - Y) * (X**2 + Y**2 - 3 * Z**2)), 10)
+    expected = sieve(C, 10)
+    assert len(expected) > 100 and elkies_points(C, 10) == expected and padic_points(C, 10) == expected
     # the arcs of the real locus of a line and a conic run into their two real crunodes
-    L = (-5 * X + 2 * Y - 4 * Z) * (-2 * X**2 + 15 * X * Y + 10 * Y**2 - 2 * X * Z - 3 * Y * Z - 4 * Z**2)
-    with pytest.raises(ValueError, match="singular at a real point"):
-        elkies_points(P2.subscheme(L), 10)
+    L = P2.subscheme((-5 * X + 2 * Y - 4 * Z) * (-2 * X**2 + 15 * X * Y + 10 * Y**2 - 2 * X * Z - 3 * Y * Z - 4 * Z**2))
+    assert elkies_points(L, 10) == sieve(L, 10)
     # the equations of the double conic have no real points
     D = P2.subscheme((X**2 + Y**2 + Z**2)**2)
     assert padic_points(D, 10) == []
@@ -236,6 +229,85 @@ def test_curves_in_a_subspace(name, C, B):
     assert elkies_points(C, B) == expected
 
 
+HYPERPLANE_CURVES = [
+    ("line y = x", P2.subscheme((X - Y) * (X**2 + Y**2 - 3 * Z**2)), 10),
+    ("line x = 0", P2.subscheme(X * (X**2 + Y**2 - 2 * Z**2)), 10),
+    ("two lines y = 2x, y = -x", P2.subscheme((Y - 2 * X) * (Y + X) * (X**2 + Y**2 + Z**2)), 10),
+    ("lines modulo 17", P2.subscheme(X**4 + Y**4 - 17 * Z**4), 10),
+    ("conic in x_1 = x_0", P3.subscheme([X1 - X0, X2 * X3 - X0**2]), 8),
+    ("line x_0 = x_1 = 0", P3.subscheme([X0, X1]), 8),
+    ("line and twisted cubic", P3.subscheme([f * q for f in (X1 - 2 * X0, X3 - X2)
+                                             for q in (X0 * X2 - X1**2, X1 * X3 - X2**2, X0 * X3 - X1 * X2)]), 6),
+]
+
+
+@pytest.mark.parametrize("name, C, B", HYPERPLANE_CURVES, ids=[c[0] for c in HYPERPLANE_CURVES])
+def test_components_in_the_hyperplanes(name, C, B):
+    """
+    The points modulo p are enumerated in the hyperplanes x_1 = a x_0 and in the subspaces x_0 =
+    ... = x_(i-1) = 0; components of the curve in them are cut further, also modulo 17 for the
+    quartic, whose reduction consists of four lines y = a x.
+    """
+    expected = sieve(C, B)
+    assert expected and padic_points(C, B) == expected
+    if name == "lines modulo 17":
+        assert padic_points(C, B, primes=[17]) == expected
+    assert padic_points(C, 4, field=NUMBER_FIELDS["Q(i)"]) == rational_points(C, 4, field=NUMBER_FIELDS["Q(i)"],
+                                                                                algorithm="sieve")
+
+
+SINGULAR_CURVES = [
+    ("nodal cubic", P2.subscheme(Y**2 * Z - X**2 * (X + Z)), 30),
+    ("cusp", P2.subscheme(Y**2 * Z - X**3), 30),
+    ("tacnode", P2.subscheme((Y * Z - X**2) * (Y * Z + X**2)), 20),
+    ("ordinary triple point", P2.subscheme((X**3 - 3 * X * Y**2) * Z + X**4 + Y**4), 20),
+    ("ramphoid cusp", P2.subscheme(Y**2 * Z**3 - X**5), 20),
+    ("branches tangent to order three", P2.subscheme((Y * Z**2 - X**3) * (Y * Z**2 + X**3)), 20),
+    ("two ellipses", P2.subscheme((X**2 + 4 * Y**2 - 4 * Z**2) * (4 * X**2 + Y**2 - 4 * Z**2)), 20),
+    ("nodal intersection of two quadrics", P3.subscheme([X0 * X3 - X1**2 + 2 * X2**2, X0 * X3 + X1 * X2 - X0**2]), 8),
+]
+
+
+@pytest.mark.parametrize("name, C, B", SINGULAR_CURVES, ids=[c[0] for c in SINGULAR_CURVES])
+def test_singular_curves(name, C, B):
+    """
+    The method of Elkies puts boxes around the real singular points, whose points are enumerated
+    directly; the tubes near a box are thinner than the distances between the branches at its
+    boundary, which are small if the branches are tangent.
+    """
+    expected = sieve(C, B)
+    assert expected and elkies_points(C, B) == expected and padic_points(C, B) == expected
+
+
+def random_singular_quartic(rng):
+    "Return a random plane quartic with a double point at a random rational point."
+    while True:
+        # z^2 q2 + z q3 + q4 has a double point at (0 : 0 : 1), with the tangent cone q2 = 0
+        q = [sum(rng.randint(-3, 3) * X**i * Y**(d - i) for i in range(d + 1)) for d in (2, 3, 4)]
+        F = Z**2 * q[0] + Z * q[1] + q[2]
+        M = matrix(ZZ, 3, 3, [rng.randint(-2, 2) for _ in range(9)])
+        if M.det() and q[0] and F.is_squarefree():
+            return P2.subscheme(F(*(M * vector([X, Y, Z]))))
+
+
+def test_random_singular_curves():
+    """
+    Random plane quartics with a double point at a random rational point, which is a crunode or
+    an acnode, and random products of two conics, whose components cross.
+    """
+    rng = Random(int(2027))
+    S = P2.coordinate_ring()
+    curves = [random_singular_quartic(rng) for _ in range(4)]
+    while len(curves) < 6:
+        F = random_form(rng, S, 2, random_points(rng, 2, 3, 3)) * random_form(rng, S, 2, random_points(rng, 2, 3, 3))
+        if F.is_squarefree():
+            curves.append(P2.subscheme(F))
+    for C in curves:
+        expected = sieve(C, 10)
+        assert elkies_points(C, 10) == expected, C
+        assert padic_points(C, 10) == expected, C
+
+
 def test_unbalanced_equations():
     "The Jacobian matrix of the equations is well conditioned, whatever the generators of the ideal are."
     q1, q2, q3 = X0 * X2 - X1**2, X1 * X3 - X2**2, X0 * X3 - X1 * X2
@@ -245,6 +317,80 @@ def test_unbalanced_equations():
         C = P3.subscheme(equations)
         assert padic_points(C, 10) == expected
         assert elkies_points(C, 10) == expected
+
+
+def elimination_critical_values(curve, l0, l1):
+    "Return the critical values of a projection with an elimination ideal and all the minors, as before."
+    S = l0.parent()
+    x = S.gens()
+    F = [S(f) for f in curve.equations]
+    J = [[f.derivative(xi) for xi in x] for f in F]
+    L = [[form.monomial_coefficient(xi) for xi in x] for form in (l0, l1)]
+    minors = [matrix(S, [J[r] for r in rows] + L).det() for rows in combinations(range(len(F)), len(x) - 2)]
+    T = PolynomialRing(QQ, list(S.variable_names()) + ["t"])
+    U = PolynomialRing(QQ, "t")
+    E = T.ideal([T(f) for f in F + minors] + [T(l0) - 1, T(l1) - T.gens()[-1]])
+    delta = U.zero()
+    for g in E.elimination_ideal(list(T.gens()[:-1])).gens():
+        delta = delta.gcd(g.univariate_polynomial(U))
+    return delta.radical().monic()
+
+
+def test_critical_values_and_fibres(monkeypatch):
+    """
+    The critical values and the real points of the fibres of the projection, which the method of
+    Elkies computes with the quotient ring of a Groebner basis, agree with an elimination ideal and
+    with ``variety(AA)``, on random plane quartics, smooth and singular, and on the rational normal
+    quartic; with random subsets of its equations, the critical values include the true ones.
+    """
+    rng = Random(int(2028))
+    curves = [P4.subscheme(matrix([P4.gens()[:4], P4.gens()[1:]]).minors(2))]
+    while len(curves) < 3:
+        F = random_form(rng, P2.coordinate_ring(), 4, random_points(rng, 2, 4, 3))
+        if F and F.is_squarefree():
+            curves.append(P2.subscheme(F))
+    curves += [random_singular_quartic(rng) for _ in range(2)]
+    for C in curves:
+        curve = _Equations(C)
+        l0, l1 = _projection(curve)
+        S = l0.parent()
+        delta = _critical_values(curve, l0, l1)[0]
+        assert delta == elimination_critical_values(curve, l0, l1), C
+        F = [S(f) for f in curve.equations]
+        for t in [QQ(rng.randint(-20, 20)) / rng.randint(1, 5) for _ in range(3)]:
+            if delta(t):
+                ideal = S.ideal(F + [l0 - 1, l1 - t])
+                expected = [[P[xi] for xi in S.gens()] for P in ideal.variety(AA)]
+                assert _real_points(ideal) == sorted(expected, key=lambda P: [float(a) for a in P]), (C, t)
+    curve = _Equations(curves[0])
+    l0, l1 = _projection(curve)
+    delta = _critical_values(curve, l0, l1)[0]
+    monkeypatch.setattr("modsym_gl2.points.CRITICAL_SUBSETS", 0)
+    assert delta.divides(_critical_values(curve, l0, l1)[0])
+
+
+def test_smoothness_modulo_primes():
+    """
+    The test of smoothness modulo prime numbers, which avoids the singular points over the rational
+    numbers, never says that a singular curve is smooth; it says that random smooth curves are smooth.
+    """
+    rng = Random(int(2029))
+    S = P2.coordinate_ring()
+    singular = [C for _, C, _ in SINGULAR_CURVES] + [random_singular_quartic(rng) for _ in range(4)]
+    while len(singular) < 16:
+        # two conics, which meet at four points, often not rational or not real
+        F = random_form(rng, S, 2, random_points(rng, 2, 3, 3)) * random_form(rng, S, 2, random_points(rng, 2, 2, 3))
+        if F.is_squarefree():
+            singular.append(P2.subscheme(F))
+    smooth = [P4.subscheme(matrix([P4.gens()[:4], P4.gens()[1:]]).minors(2))]
+    while len(smooth) < 6:
+        F = random_form(rng, S, rng.choice([3, 4]), random_points(rng, 2, 3, 3))
+        if F and F.is_squarefree() and P2.subscheme(F).is_smooth():
+            smooth.append(P2.subscheme(F))
+    for C, expected in [(C, False) for C in singular] + [(C, True) for C in smooth]:
+        F = list(C.defining_polynomials())
+        n = C.ambient_space().dimension()
+        assert any(_smooth_modulo(F, n, p) for p in (32003, 31991)) == expected, C
 
 
 def test_wrong_input():
@@ -288,12 +434,11 @@ def test_random_curves():
     """
     The methods agree with the sieve on random plane curves of degree three and four through some
     points, and on random intersections of two quadrics in P^3. Some of these curves have
-    components in a hyperplane x_1 = a x_0, or two real branches that cross, and the methods
-    refuse them with the errors that explain it.
+    components in a hyperplane x_1 = a x_0, or two real branches that cross, and both methods
+    accept them; the method of Elkies only refuses curves that are not reduced.
     """
     rng = Random(2026)
     results = {"padic": 0, "elkies": 0}
-    refused = {"padic": "hyperplanes", "elkies": "singular at a real point"}
     curves = []
     for degree, count in [(3, 4), (4, 2)]:
         while count:
@@ -316,9 +461,8 @@ def test_random_curves():
                 assert algorithm(C, B) == expected
                 results[name] += 1
             except ValueError as e:
-                assert refused[name] in str(e) or "reduced" in str(e), (C, e)
-    # most of the curves are accepted, so that the test does not only check the errors
-    assert results["padic"] >= 4 and results["elkies"] >= 4
+                assert name == "elkies" and "reduced" in str(e), (C, e)
+    assert results["padic"] == len(curves) and results["elkies"] >= len(curves) - 1
 
 
 T = PolynomialRing(QQ, "t").gen()
