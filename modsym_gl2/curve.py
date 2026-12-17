@@ -84,10 +84,13 @@ from math import log
 from random import Random
 
 from sage.arith.misc import binomial, gcd
+from sage.categories.number_fields import NumberFields
 from sage.combinat.integer_vector import IntegerVectors
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
+from sage.misc.cachefunc import cached_method
 from sage.misc.functional import cyclotomic_polynomial
+from sage.misc.misc_c import prod
 from sage.misc.verbose import verbose
 from sage.modules.free_module_element import vector
 from sage.quadratic_forms.qfsolve import qfsolve
@@ -95,10 +98,10 @@ from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.integer_ring import ZZ
 from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 from sage.rings.power_series_ring import PowerSeriesRing
+from sage.rings.qqbar import AA, QQbar, number_field_elements_from_algebraics
 from sage.rings.rational_field import QQ
 from sage.schemes.hyperelliptic_curves.constructor import HyperellipticCurve
 from sage.schemes.projective.projective_morphism import SchemeMorphism_polynomial_projective_subscheme_field
-from sage.schemes.projective.projective_point import SchemeMorphism_point_projective_ring
 from sage.schemes.projective.projective_space import ProjectiveSpace
 from sage.schemes.projective.projective_subscheme import AlgebraicScheme_subscheme_projective
 from sage.structure.sequence import Sequence
@@ -868,7 +871,9 @@ def plane_model(group, names='x,y,z', transformation=False, points=None, maps=Fa
     model, see :func:`canonical_model`, to the plane model, given by linear forms, and its
     inverse, given by polynomials of degree at most `n - 3`. The first map can be applied at
     all points of the canonical model, and the second one at all smooth points of the plane
-    model.
+    model. The points of the canonical model above any point of the plane model, also above
+    a singular point, are given by the methods :meth:`CurveMorphism.inverse_image` and
+    :meth:`CurveMorphism.rational_preimages` of the first map.
 
     If `X_G` is hyperelliptic, then the plane model is the closure of the curve `y^2 + h(x)
     y = f(x)` of :func:`hyperelliptic_model`, and the matrix is the one of this function.
@@ -955,6 +960,16 @@ def plane_model(group, names='x,y,z', transformation=False, points=None, maps=Fa
         Traceback (most recent call last):
         ...
         ValueError: the polynomials of the map vanish at the singular point (1/2*w - 1/2 : 1/2*w + 1/2 : 1)
+
+    The method :meth:`CurveMorphism.rational_preimages` of the first map gives back the
+    rational points of the canonical model above a rational point of the plane model, also
+    if it is singular, and :meth:`CurveMorphism.inverse_image` gives the closed points above
+    any point. The points above the two nodes form one closed point of degree four::
+
+        sage: [phi.rational_preimages(phi(Q)) == [Q] for Q in P]
+        [True, True, True, True]
+        sage: [Q.degree() for Q in phi.inverse_image([(w - 1)/2, (w + 1)/2, 1])]
+        [4]
 
     A hyperelliptic curve of genus two, and a plane quartic::
 
@@ -1519,6 +1534,194 @@ def _primitive(polynomials):
     return [f * d for f in polynomials]
 
 
+def _charts(x):
+    r"""
+    Return the equations of the affine charts of a projective space.
+
+    INPUT:
+
+    - ``x`` -- the coordinates `x_0, \ldots, x_n`, variables of a polynomial ring
+
+    OUTPUT: a list of lists of polynomials; every point is in exactly one of the charts, the
+    one where the last coordinate that is not zero is `1`
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _charts
+        sage: _charts(QQ['x, y, z'].gens())
+        [[z - 1], [y - 1, z], [x - 1, y, z]]
+    """
+    return [[x[k] - 1] + list(x[k + 1:]) for k in reversed(range(len(x)))]
+
+
+def _field_of_definition(coordinates):
+    r"""
+    Return the field of definition of a point of a projective space, and its coordinates in
+    this field.
+
+    INPUT:
+
+    - ``coordinates`` -- list of rational numbers, or of elements of a number field or of
+      `\overline{\QQ}`, not all zero
+
+    OUTPUT: `\QQ` or an absolute number field that is given by a polynomial with small
+    coefficients, see :func:`~modsym_gl2.maps._generated_field`, and the coordinates divided
+    by the last one that is not zero, as elements of this field
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _field_of_definition
+        sage: K.<i> = QuadraticField(-1)
+        sage: _field_of_definition([2*i, 0, 2*i])
+        (Rational Field, [1, 0, 1])
+        sage: _field_of_definition([1, 3*i, 2])
+        (Number Field in a with defining polynomial x^2 + 1, [1/2, 3/2*a, 1])
+        sage: _field_of_definition([QQbar(2).sqrt(), 1])
+        (Number Field in a with defining polynomial x^2 - 2, [a, 1])
+        sage: L.<b> = K.extension(x^2 - 3)
+        sage: _field_of_definition([b + i, 1])[0]
+        Number Field in a with defining polynomial x^4 - x^2 + 1
+
+    TESTS::
+
+        sage: _field_of_definition([0, 0])
+        Traceback (most recent call last):
+        ...
+        ValueError: the coordinates must not all be zero
+        sage: _field_of_definition([RR(1), 1])
+        Traceback (most recent call last):
+        ...
+        NotImplementedError: the coordinates must be rational numbers, or elements of a number field or of QQbar
+    """
+    from .maps import _generated_field
+    K = Sequence(coordinates, use_sage_types=True).universe().fraction_field()
+    y = [K(a) for a in coordinates]
+    if not any(y):
+        raise ValueError("the coordinates must not all be zero")
+    if K is QQbar or K is AA:
+        K, y, _ = number_field_elements_from_algebraics(y, minimal=True)
+    elif K not in NumberFields():
+        raise NotImplementedError("the coordinates must be rational numbers, or elements of a number field or of QQbar")
+    elif K is not QQ and not K.is_absolute():
+        _, to_absolute = K.absolute_field('a').structure()
+        y = [to_absolute(a) for a in y]
+    c = next(a for a in reversed(y) if a)
+    return _generated_field([a / c for a in y])
+
+
+def _orbit_ideal(y, R):
+    r"""
+    Return the ideal of the polynomials over `\QQ` that vanish at a point of an affine space.
+
+    INPUT:
+
+    - ``y`` -- a list of rational numbers, or of elements of an absolute number field `K`
+
+    - ``R`` -- a polynomial ring over `\QQ` in ``len(y)`` variables
+
+    OUTPUT: the kernel of the homomorphism from ``R`` to `K` that maps the variables to the
+    elements of ``y``, given by its reduced Groebner basis. This is a maximal ideal, whose
+    zeros are ``y`` and its conjugates.
+
+    ALGORITHM:
+
+    The polynomials of degree at most `D` in the kernel form the kernel of a linear map over
+    `\QQ`. They generate the kernel if the dimension of the quotient ring by them is the rank
+    of this linear map, and this holds for some `D` that is at most the degree of the field
+    that is generated by ``y``. Usually `D` is much smaller, so we find generators of small
+    degree, with small coefficients, also if `K` has a large degree.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _orbit_ideal
+        sage: R.<u, v> = QQ[]
+        sage: _orbit_ideal([1/2, 3], R)
+        Ideal (u - 1/2, v - 3) of Multivariate Polynomial Ring in u, v over Rational Field
+        sage: K.<i> = QuadraticField(-1)
+        sage: _orbit_ideal([i, 2], R).gens()
+        [u^2 + 1, v - 2]
+        sage: K.<a> = NumberField(x^3 - 2)
+        sage: I = _orbit_ideal([a, a^2], R); I.gens()
+        [u^2 - v, u*v - 2, v^2 - 2*u]
+        sage: I.vector_space_dimension()
+        3
+        sage: _orbit_ideal([K(2), K(1/3)], R)
+        Ideal (u - 2, v - 1/3) of Multivariate Polynomial Ring in u, v over Rational Field
+    """
+    if all(a in QQ for a in y):
+        return R.ideal([u - QQ(a) for u, a in zip(R.gens(), y)])
+    K = Sequence(y, use_sage_types=True).universe()
+    monomials = []
+    for D in range(1, K.degree() + 1):
+        monomials += [R.monomial(*e) for e in IntegerVectors(D, R.ngens())]
+        V = matrix(QQ, [K(1).list()] + [K(m(*y)).list() for m in monomials])
+        kernel = V.left_kernel().basis()
+        ideal = R.ideal([v[0] + R.sum(c * m for c, m in zip(v[1:], monomials)) for v in kernel])
+        if ideal.dimension() == 0 and ideal.vector_space_dimension() == V.rank():
+            return R.ideal(ideal.groebner_basis())
+    raise ArithmeticError("no generators of the ideal were found")
+
+
+def _point(X, K, coordinates):
+    r"""
+    Return a point of a projective scheme over `\QQ` with coordinates in a field.
+
+    INPUT:
+
+    - ``X`` -- a projective space over `\QQ`, or a subscheme of a projective space
+
+    - ``K`` -- a field that contains the coordinates
+
+    - ``coordinates`` -- a list of elements of ``K``, not all zero
+
+    OUTPUT: the point ``X(K)(coordinates)``, whose last coordinate that is not zero is one
+
+    If ``K`` is `\QQ` or a number field, then we check the equations of ``X`` over `\QQ`.
+    Sage changes the ring of the equations to ``K`` for this check, which takes minutes for
+    some number fields of large degree.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.curve import _point
+        sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+        sage: X = P2.subscheme([x^2 + y^2 - 2*z^2])
+        sage: K.<s> = QuadraticField(2)
+        sage: _point(X, K, [s, 0, 1])
+        (s : 0 : 1)
+        sage: _point(X, K, [s, s, s]) == X(K)([1, 1, 1])
+        True
+
+    TESTS::
+
+        sage: _point(X, QQ, [1, 2, 3])
+        Traceback (most recent call last):
+        ...
+        TypeError: Coordinates [1/3, 2/3, 1] do not define a point on Closed subscheme ...
+        sage: _point(X, QQ, [0, 0, 0])
+        Traceback (most recent call last):
+        ...
+        ValueError: [0, 0, 0] does not define a valid projective point since all entries are zero
+        sage: _point(X, QQ, [1, 1])
+        Traceback (most recent call last):
+        ...
+        TypeError: v (=[1, 1]) must have 3 components
+        sage: _point(ProjectiveSpace(QQ, 1), K, [s, 2])
+        (1/2*s : 1)
+    """
+    if K not in NumberFields():
+        return X(K)(list(coordinates))
+    v = [K(a) for a in coordinates]
+    if len(v) != X.ambient_space().ngens():
+        raise TypeError(f"v (={v}) must have {X.ambient_space().ngens()} components")
+    if not any(v):
+        raise ValueError(f"{v} does not define a valid projective point since all entries are zero")
+    c = next(a for a in reversed(v) if a)
+    v = [a / c for a in v]
+    if any(f(*v) for f in X.defining_polynomials()):
+        raise TypeError(f"Coordinates {v} do not define a point on {X}")
+    return X(K)(v, check=False)
+
+
 class CurveMorphism(SchemeMorphism_polynomial_projective_subscheme_field):
     r"""
     A rational map from a projective curve over `\QQ`, given by polynomials.
@@ -1531,14 +1734,16 @@ class CurveMorphism(SchemeMorphism_polynomial_projective_subscheme_field):
     - ``polys`` -- list of homogeneous polynomials of the same degree in the coordinates of
       the curve
 
-    This class differs from Sage's class of such maps only in the evaluation at points. If
-    all the polynomials vanish at a point at which the curve is smooth, then the image of
-    the point is the limit of the images of the nearby points. We compute it with a local
-    parametrization `\gamma` of the curve at the point, see :func:`_local_parametrization`:
-    if `t^v` is the highest power of `t` that divides all the power series `f_i(\gamma(t))`,
-    then their coefficients of `t^v` are the coordinates of the image. Sage computes
-    instead all representatives of the map, see :meth:`representatives`, which takes very
-    long for curves in projective spaces of higher dimension.
+    This class differs from Sage's class of such maps in the evaluation at points, and in the
+    points that are mapped to a point, see :meth:`inverse_image` and
+    :meth:`rational_preimages`. If all the polynomials vanish at a point at which the curve
+    is smooth, then the image of the point is the limit of the images of the nearby points.
+    We compute it with a local parametrization `\gamma` of the curve at the point, see
+    :func:`_local_parametrization`: if `t^v` is the highest power of `t` that divides all
+    the power series `f_i(\gamma(t))`, then their coefficients of `t^v` are the coordinates
+    of the image. Sage computes instead all representatives of the map, see
+    :meth:`representatives`, which takes very long for curves in projective spaces of
+    higher dimension.
 
     EXAMPLES:
 
@@ -1620,17 +1825,16 @@ class CurveMorphism(SchemeMorphism_polynomial_projective_subscheme_field):
         if isinstance(x, AlgebraicScheme_subscheme_projective):
             # Sage computes the images of subschemes
             return x._forward_image(self)
-        if isinstance(x, SchemeMorphism_point_projective_ring):
-            K = x.domain().coordinate_ring()
-        else:
-            K = Sequence(x, use_sage_types=True).universe().fraction_field()
+        # the field of the coordinates; it can be larger than the field of Sage's set of
+        # points, for example for the points of Curve(X).singular_points(QQbar)
+        K = Sequence(list(x), use_sage_types=True).universe().fraction_field()
         X = self.domain()
-        P = X(K)(list(x))
+        P = _point(X, K, list(x))
         coordinates = list(P)
         polynomials = self.defining_polynomials()
         values = [f(*coordinates) for f in polynomials]
         if any(values):
-            return self.codomain()(K)(values)
+            return _point(self.codomain(), K, values)
         if not K.is_exact():
             raise ValueError("the polynomials of the map vanish at this point, and its coordinates are not exact")
         if K is not QQ and hasattr(K, 'is_absolute') and not K.is_absolute():
@@ -1651,10 +1855,338 @@ class CurveMorphism(SchemeMorphism_polynomial_projective_subscheme_field):
             series = [f(*gamma) for f in polynomials]
             v = min(f.valuation() for f in series)
             if v < m:
-                return self.codomain()(K)([back(f[v]) for f in series])
+                return _point(self.codomain(), K, [back(f[v]) for f in series])
             if m > bound:
                 raise ValueError("the polynomials of the map vanish on the curve")
             m *= 2
+
+    def inverse_image(self, Q):
+        r"""
+        Return the closed points of the domain that are mapped to a point.
+
+        INPUT:
+
+        - ``Q`` -- a point of the codomain: a point of Sage, a closed point, see
+          :class:`~modsym_gl2.heegner.ClosedPoint`, or the list of its coordinates; they must
+          be rational numbers, or elements of a number field or of `\overline{\QQ}`
+
+        OUTPUT: a list of closed points of the domain, see
+        :class:`~modsym_gl2.heegner.ClosedPoint`, sorted by their degrees; their
+        discriminants are ``None``
+
+        These are the closed points whose image is the closed point of ``Q``, which consists
+        of ``Q`` and its conjugates. So if `m` points of the domain are mapped to ``Q``, then
+        the degrees of the closed points add up to `m` times the degree of the closed point
+        of ``Q``. The points where the map is not defined, the singular points of the domain
+        where all polynomials of the map vanish, are left out.
+
+        For the map from the canonical model to a plane model, see :func:`plane_model`, this
+        gives the points of the canonical model above the singular points of the plane model,
+        where the inverse map is not defined.
+
+        ALGORITHM:
+
+        Let ``Q`` `= (y_0 : \cdots : y_k : 0 : \cdots : 0)` with `y_k = 1`. A point that is
+        not a base point, where all polynomials `f_0, \ldots, f_n` of the map vanish, is
+        mapped to a conjugate of ``Q`` if `f_i` vanishes for `i > k`, the polynomial `f_k`
+        does not vanish, and the quotients `f_i/f_k` with `i < k` are a zero of the ideal of
+        the polynomials over `\QQ` that vanish at `(y_0, \ldots, y_{k-1})`, see
+        :func:`_orbit_ideal`. If the map is given by linear forms, then the points where
+        `f_k = 1` form an affine chart of the domain, without the base points; otherwise we
+        use the affine charts of the domain, see :func:`_charts`, with one more variable `s`
+        and the equation `s f_k = 1`. In these charts the equations define a scheme of
+        dimension zero, and we find its closed points with linear algebra, see
+        :func:`~modsym_gl2.maps._closed_points`. Finally we add the base points whose image
+        is a conjugate of ``Q``, see :meth:`_base_points`. So all computations are over
+        `\QQ`, also if ``Q`` is not rational; this is fast also if its field has a large
+        degree and is given by a polynomial with large coefficients.
+
+        EXAMPLES:
+
+        A parametrization of the nodal cubic `y^2 z = x^3 + x^2 z` by the twisted cubic. The
+        points `(\pm 1 : 1 : \pm 1 : 1)` are mapped to the node::
+
+            sage: from modsym_gl2.curve import CurveMorphism
+            sage: P3.<x0, x1, x2, x3> = ProjectiveSpace(QQ, 3)
+            sage: C = P3.subscheme([x0*x2 - x1^2, x1*x3 - x2^2, x0*x3 - x1*x2])
+            sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: Y = P2.subscheme([y^2*z - x^3 - x^2*z])
+            sage: f = CurveMorphism(C.Hom(Y), [x1 - x3, x0 - x2, x3])
+            sage: f.inverse_image([0, 0, 1])
+            [(-1 : 1 : -1 : 1), (1 : 1 : 1 : 1)]
+            sage: f.inverse_image(Y([3, 6, 1]))
+            [(8 : 4 : 2 : 1)]
+
+        For the cubic `y^2 z = x^3 - x^2 z`, the two points that are mapped to the node are
+        conjugate over `\QQ(i)`::
+
+            sage: Z = P2.subscheme([y^2*z - x^3 + x^2*z])
+            sage: h = CurveMorphism(C.Hom(Z), [x1 + x3, x0 + x2, x3])
+            sage: h.inverse_image([0, 0, 1])
+            [{(a : -1 : -a : 1) | a^2 + 1 = 0}]
+
+        The projection of the twisted cubic from its point `(0 : 0 : 0 : 1)` maps this point
+        to `(0 : 0 : 1)`. The points that are mapped to a point over `\QQ(\sqrt{2})` and to
+        its conjugate form a closed point of degree two::
+
+            sage: D = P2.subscheme([x*z - y^2])
+            sage: g = CurveMorphism(C.Hom(D), [x0, x1, x2])
+            sage: g.inverse_image([0, 0, 1])
+            [(0 : 0 : 0 : 1)]
+            sage: K.<s> = QuadraticField(2)
+            sage: g.inverse_image([1, s, 2])
+            [{(1/4*a : 1/2 : 1/2*a : 1) | a^2 - 2 = 0}]
+
+        TESTS:
+
+        A map from a cuspidal cubic to the projective line, which is not defined at the
+        cusp::
+
+            sage: W = P2.subscheme([y^2*z - x^3])
+            sage: e = CurveMorphism(W.Hom(ProjectiveSpace(QQ, 1)), [x, y])
+            sage: e.inverse_image([0, 1]), e.inverse_image([1, 0])
+            ([(0 : 1 : 0)], [])
+            sage: f.inverse_image([1, 1, 1])
+            Traceback (most recent call last):
+            ...
+            ValueError: the point is not on the codomain of the map
+        """
+        from .heegner import ClosedPoint
+        from .maps import _closed_points, _generated_field
+        tm = verbose(f"computing the inverse image of {Q}")
+        if isinstance(Q, ClosedPoint):
+            Q = Q.coordinates()
+        K, y = _field_of_definition(list(Q))
+        Y = self.codomain()
+        if any(F(*y) for F in Y.defining_polynomials()):
+            raise ValueError("the point is not on the codomain of the map")
+        point = ClosedPoint(Y, y, None, K)
+        X = self.domain()
+        names = list(X.ambient_space().variable_names())
+        # y_k = 1 and y_i = 0 for i > k; the polynomials over QQ that vanish at the other
+        # coordinates of Q also vanish at the coordinates of its conjugates
+        k = max(i for i, c in enumerate(y) if c)
+        orbit = _orbit_ideal(y[:k], PolynomialRing(QQ, 'u', k)).gens() if k else []
+        polynomials = self.defining_polynomials()
+        if {F.degree() for F in polynomials if F} == {1}:
+            # the affine chart where f_k = 1, which contains no base points
+            S = PolynomialRing(QQ, names)
+            x = S.gens()
+            f = [F(*x) for F in polynomials]
+            equations = [f[k] - 1] + [g(*f[:k]) for g in orbit]
+            charts = [[]]
+        else:
+            # s is the inverse of f_k, so the base points are left out
+            s = 's'
+            while s in names:
+                s += '_'
+            S = PolynomialRing(QQ, names + [s])
+            x, s = S.gens()[:-1], S.gens()[-1]
+            f = [F(*x) for F in polynomials]
+
+            def homogenized(g):
+                # f_k^d g(f_0/f_k, ..., f_(k-1)/f_k), where d is the degree of g
+                d = g.degree()
+                return S.sum(c * prod(f[i]**a for i, a in enumerate(e)) * f[k]**(d - sum(e))
+                             for e, c in zip(g.exponents(), g.coefficients()))
+
+            equations = [s * f[k] - 1] + [homogenized(g) for g in orbit]
+            charts = _charts(x)
+        equations += [F(*x) for F in X.defining_polynomials()] + f[k + 1:]
+        result = []
+        for chart in charts:
+            verbose(f"solving the equations in the chart {chart or f'f_{k} = 1'}", level=2)
+            for c in _closed_points(S.ideal(equations + chart)):
+                c = c[:len(x)]
+                last = next(a for a in reversed(c) if a)
+                L, c = _generated_field([a / last for a in c])
+                result.append(ClosedPoint(X, c, None, L))
+        result += [P for P, image in self._base_points() if image == point]
+        verbose(f"the inverse image of {Q} consists of {plural(len(result), 'closed point')}", tm)
+        return sorted(result, key=lambda P: P.degree())
+
+    def rational_preimages(self, Q, k=1):
+        r"""
+        Return the points of the domain over the field of a point that are mapped to it.
+
+        INPUT:
+
+        - ``Q`` -- a point of the codomain, as in :meth:`inverse_image`, or a subscheme of
+          the codomain
+
+        - ``k`` -- positive integer (default: `1`); if it is larger than one, then the map
+          must be an endomorphism, and the result consists of the points that are mapped to
+          ``Q`` by the ``k``-th iterate of the map
+
+        OUTPUT: a list of the points of the domain that are mapped to ``Q``, and whose
+        coordinates are in the field of the coordinates of ``Q``; for a closed point this is
+        the field that is generated by its coordinates. If ``Q`` is a subscheme, then Sage
+        computes its inverse image, which needs a morphism without base points.
+
+        This differs from Sage's method of the same name at the base points, where all
+        polynomials of the map vanish: Sage leaves them out, but here they are in the list if
+        their image, see :meth:`__call__`, is ``Q``. Sage's method also needs a domain and a
+        codomain in projective spaces of the same dimension. The points are found with
+        :meth:`inverse_image`.
+
+        Every rational point of the domain is mapped to a rational point of the codomain. So
+        for the map from the canonical model of a modular curve to a plane model, see
+        :func:`plane_model`, the rational points of the canonical model are the rational
+        preimages of the rational points of the plane model, also of the singular ones.
+
+        EXAMPLES:
+
+        The points of the twisted cubic that are mapped to the node of the nodal cubic of
+        :meth:`inverse_image`::
+
+            sage: from modsym_gl2.curve import CurveMorphism
+            sage: P3.<x0, x1, x2, x3> = ProjectiveSpace(QQ, 3)
+            sage: C = P3.subscheme([x0*x2 - x1^2, x1*x3 - x2^2, x0*x3 - x1*x2])
+            sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: Y = P2.subscheme([y^2*z - x^3 - x^2*z])
+            sage: f = CurveMorphism(C.Hom(Y), [x1 - x3, x0 - x2, x3])
+            sage: f.rational_preimages(Y([0, 0, 1]))
+            [(-1 : 1 : -1 : 1), (1 : 1 : 1 : 1)]
+
+        No rational point is mapped to the node of the cubic `y^2 z = x^3 - x^2 z`, but two
+        points over `\QQ(i)` are::
+
+            sage: Z = P2.subscheme([y^2*z - x^3 + x^2*z])
+            sage: h = CurveMorphism(C.Hom(Z), [x1 + x3, x0 + x2, x3])
+            sage: h.rational_preimages([0, 0, 1])
+            []
+            sage: K.<i> = QuadraticField(-1)
+            sage: h.rational_preimages(Z(K)([0, 0, 1]))
+            [(-i : -1 : i : 1), (i : -1 : -i : 1)]
+
+        The projection of the twisted cubic from its point `(0 : 0 : 0 : 1)` maps this point
+        to `(0 : 0 : 1)`::
+
+            sage: D = P2.subscheme([x*z - y^2])
+            sage: g = CurveMorphism(C.Hom(D), [x0, x1, x2])
+            sage: g.rational_preimages(D([0, 0, 1]))
+            [(0 : 0 : 0 : 1)]
+
+        The identity of the conic `xz = y^2`, given by polynomials with the common factor
+        `y`. Sage's method of the same name leaves out the two points where `y = 0`::
+
+            sage: u = CurveMorphism(D.Hom(D), [x*y, y^2, y*z])
+            sage: u.rational_preimages(D([1, 0, 0]))
+            [(1 : 0 : 0)]
+            sage: super(CurveMorphism, u).rational_preimages(D([1, 0, 0]))
+            []
+
+        TESTS::
+
+            sage: e = CurveMorphism(C.Hom(C), [x0^2, x1^2, x2^2, x3^2])
+            sage: e.rational_preimages(C([1, 16, 256, 4096]), k=2)
+            [(-1/8 : 1/4 : -1/2 : 1), (1/8 : 1/4 : 1/2 : 1)]
+            sage: f.rational_preimages([0, 0, 1], k=2)
+            Traceback (most recent call last):
+            ...
+            TypeError: the map must be an endomorphism
+            sage: f.rational_preimages([0, 0, 1], k=0)
+            Traceback (most recent call last):
+            ...
+            ValueError: k (=0) must be a positive integer
+        """
+        from .heegner import ClosedPoint
+        if isinstance(Q, AlgebraicScheme_subscheme_projective):
+            return super().rational_preimages(Q, k)
+        k = ZZ(k)
+        if k <= 0:
+            raise ValueError(f"k (={k}) must be a positive integer")
+        if k > 1 and self.domain() != self.codomain():
+            raise TypeError("the map must be an endomorphism")
+        if isinstance(Q, ClosedPoint):
+            K, Q = Q.field(), Q.coordinates()
+        else:
+            K = Sequence(list(Q), use_sage_types=True).universe().fraction_field()
+        points = [[K(a) for a in Q]]
+        for _ in range(k):
+            points = [P for R in points for P in self._points_over(R, K)]
+        return [_point(self.domain(), K, P) for P in points]
+
+    def _points_over(self, Q, K):
+        r"""
+        Return the points of the domain over a field that are mapped to a point.
+
+        INPUT:
+
+        - ``Q`` -- list of the coordinates of a point of the codomain, elements of ``K``
+
+        - ``K`` -- `\QQ`, a number field, or `\overline{\QQ}`
+
+        OUTPUT: a list of lists of coordinates in ``K``, see :meth:`rational_preimages`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.curve import CurveMorphism
+            sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: C = P2.subscheme([x^2 + y^2 - z^2])
+            sage: f = CurveMorphism(C.Hom(ProjectiveSpace(QQ, 1)), [x, z])
+            sage: f._points_over([QQ(3/5), 1], QQ)
+            [[3/5, 4/5, 1], [3/5, -4/5, 1]]
+            sage: f._points_over([QQ(2), 1], QQ), len(f._points_over([QQbar(2), 1], QQbar))
+            ([], 2)
+        """
+        target = _point(self.codomain(), K, Q)
+        result = []
+        for P in self.inverse_image(Q):
+            L = P.field()
+            if L is QQ:
+                candidates = [[K(a) for a in P.coordinates()]]
+            else:
+                candidates = [[sigma(a) for a in P.coordinates()] for sigma in L.embeddings(K)]
+            result += [c for c in candidates if self(c) == target]
+        return result
+
+    @cached_method
+    def _base_points(self):
+        r"""
+        Return the closed points of the domain where all polynomials of the map vanish, and
+        their images.
+
+        OUTPUT: a list of pairs; the first entry is a closed point of the domain, see
+        :class:`~modsym_gl2.heegner.ClosedPoint`, and the second one is its image, a closed
+        point of the codomain, or ``None`` if the map is not defined at the point, because the
+        domain is singular there
+
+        EXAMPLES:
+
+        The projection of the twisted cubic from its point `(0 : 0 : 0 : 1)`, and a map from a
+        cuspidal cubic to the projective line::
+
+            sage: from modsym_gl2.curve import CurveMorphism
+            sage: P3.<x0, x1, x2, x3> = ProjectiveSpace(QQ, 3)
+            sage: C = P3.subscheme([x0*x2 - x1^2, x1*x3 - x2^2, x0*x3 - x1*x2])
+            sage: P2.<x, y, z> = ProjectiveSpace(QQ, 2)
+            sage: CurveMorphism(C.Hom(P2.subscheme([x*z - y^2])), [x0, x1, x2])._base_points()
+            [((0 : 0 : 0 : 1), (0 : 0 : 1))]
+            sage: W = P2.subscheme([y^2*z - x^3])
+            sage: CurveMorphism(W.Hom(ProjectiveSpace(QQ, 1)), [x, y])._base_points()
+            [((0 : 0 : 1), None)]
+        """
+        from .heegner import ClosedPoint
+        from .maps import _closed_points, _generated_field
+        X = self.domain()
+        S = X.ambient_space().coordinate_ring()
+        equations = list(X.defining_polynomials()) + list(self.defining_polynomials())
+        result = []
+        for chart in _charts(S.gens()):
+            for c in _closed_points(S.ideal(equations + chart)):
+                L, c = _generated_field(c)
+                try:
+                    image = self(c)
+                except ValueError as error:
+                    if "singular" not in str(error):
+                        raise
+                    image = None
+                else:
+                    K, y = _field_of_definition(list(image))
+                    image = ClosedPoint(self.codomain(), y, None, K)
+                result.append((ClosedPoint(X, c, None, L), image))
+        return result
 
 
 @quiet

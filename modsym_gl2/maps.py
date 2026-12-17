@@ -1801,7 +1801,11 @@ def _generated_field(coordinates):
         d = f.degree()
         if d == 1:
             continue
-        B = matrix(QQ, [(theta**i).list() for i in range(d)])
+        # the powers of theta, each from the previous one, which is much faster in large fields
+        theta_powers = [K.one()]
+        for _ in range(d - 1):
+            theta_powers.append(theta_powers[-1] * theta)
+        B = matrix(QQ, [y.list() for y in theta_powers])
         try:
             X = B.solve_left(matrix(QQ, [x.list() for x in coordinates]))
         except ValueError:
@@ -1836,7 +1840,8 @@ def _closed_points(I):
     monomials that are not in the initial ideal. The minimal polynomial `f_i` of the
     multiplication by the variable `x_i` generates the ideal `I \cap \QQ[x_i]`. If `g_i` is the
     squarefree part of `f_i`, then `J = I + (g_1(x_1), \ldots, g_n(x_n))` is the radical of
-    `I`, by Seidenberg's lemma. A random linear combination `u` of the variables generates
+    `I`, by Seidenberg's lemma; so `J = I` if all `f_i` are squarefree, which is the usual
+    case. A random linear combination `u` of the variables generates
     the quotient ring by `J`, if the degree of its minimal polynomial `f` is the dimension.
     Then this quotient ring is `\QQ[u]/(f)`, and the irreducible factors of `f` give the
     closed points. This is much faster than a primary decomposition.
@@ -1885,11 +1890,15 @@ def _closed_points(I):
         return basis, coefficients, multiplication
 
     _, _, multiplication = quotient(I)
-    radical = list(I.gens())
+    radical = []
     for x in variables:
         f = multiplication(x).minpoly()
-        radical.append((f // f.gcd(f.derivative()))(x))
-    J = S.ideal(radical)
+        g = f.gcd(f.derivative())
+        if g.degree():
+            radical.append((f // g)(x))
+    # The other minimal polynomials are squarefree and in I, so this is the radical. If all
+    # are squarefree, then I is radical, and we avoid a Groebner basis of the large polynomials.
+    J = S.ideal(list(I.gens()) + radical) if radical else I
     basis, coefficients, multiplication = quotient(J)
     d = len(basis)
     generator = Random(0)

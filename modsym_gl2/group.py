@@ -1516,7 +1516,11 @@ class GammaG_class(CongruenceSubgroupBase):
 
         - ``maps`` -- boolean (default: ``False``); whether to return also the birational
           map from the canonical model to the plane model, given by linear forms, and its
-          inverse; the curve must not be hyperelliptic
+          inverse; the curve must not be hyperelliptic. The inverse is not defined at the
+          singular points of the plane model, but the methods
+          :meth:`~modsym_gl2.curve.CurveMorphism.inverse_image` and
+          :meth:`~modsym_gl2.curve.CurveMorphism.rational_preimages` of the first map give
+          the points of the canonical model above every point of the plane model
 
         EXAMPLES:
 
@@ -1537,6 +1541,14 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: X, phi, psi = G.plane_model(maps=True)
             sage: [f.degree() for f in phi.defining_polynomials() + psi.defining_polynomials()]
             [1, 1, 1, 3, 3, 3, 3, 3, 3]
+
+        The points of the canonical model above the four nodes form one closed point of
+        degree eight::
+
+            sage: S = Curve(X).singular_points(QQbar); len(S)
+            4
+            sage: [R.degree() for R in phi.inverse_image(S[0])]
+            [8]
         """
         from .curve import plane_model
         return plane_model(self, names, transformation, points, maps)

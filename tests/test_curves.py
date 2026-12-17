@@ -3,6 +3,9 @@ Tests for the equations of modular curves. The number of points modulo a prime
 number is compared with the trace of the Hecke operator on modular symbols. The
 plane models are compared with the q-expansions of the cusp forms, and the maps
 between the canonical models and the plane models are composed with each other.
+The points above the singular points of the plane models are compared with the
+multiplicities and the genus formula, and the rational points of the canonical
+models are found again from the rational points of the plane models.
 """
 
 import itertools
@@ -14,8 +17,10 @@ from sage.all import AA, GF, QQ, RR, ZZ, Curve, Gamma0, Gamma1, NumberField, Pol
 
 from modsym_gl2.all import (CuspForms, GammaG, Gamma_ns, Gamma_ns_plus, Gamma_S4, Gamma_sp, Gamma_sp_plus,
                             ModularSymbols)
-from modsym_gl2.curve import CurveMorphism, _base_degree, _known_points, _vanishing_conditions
-from modsym_gl2.heegner import HeegnerPoints
+from modsym_gl2.curve import CurveMorphism, _base_degree, _charts, _field_of_definition, _known_points, _vanishing_conditions
+from modsym_gl2.heegner import ClosedPoint, HeegnerPoints
+from modsym_gl2.maps import _closed_points
+from modsym_gl2.points import padic_points
 
 
 def number_of_points(X, p):
@@ -375,6 +380,145 @@ def test_plane_model_maps_points():
         assert psi(Q) == C(K)(P)
 
 
+def closed_point(X, coordinates):
+    """
+    Return the closed point of a point with coordinates in QQ or in a number field.
+    """
+    K, c = _field_of_definition(list(coordinates))
+    return ClosedPoint(X, c, None, K)
+
+
+def singular_closed_points(X):
+    """
+    Return the singular points of a plane curve over QQ, one point of each closed point.
+    """
+    F, = X.defining_polynomials()
+    R = F.parent()
+    equations = [F] + [F.derivative(v) for v in R.gens()]
+    return [closed_point(X, c) for chart in _charts(R.gens()) for c in _closed_points(R.ideal(equations + chart))]
+
+
+def check_singular_points(f, genus):
+    """
+    Check the points above the singular points of the image of a birational map f from a
+    smooth curve of the given genus to a plane curve. Each of them is mapped to the singular
+    point, and their number is at least one and at most the multiplicity m, which is the
+    number of tangents with multiplicities, with equality at an ordinary singular point.
+    By the genus formula, the sum of m(m - 1)/2 over the singular points is at most the
+    arithmetic genus minus the genus, with equality if they are all ordinary.
+    """
+    X = f.codomain()
+    n = X.defining_polynomials()[0].degree()
+    total = 0
+    ordinary = True
+    for Q in singular_closed_points(X):
+        K = Q.field()
+        Y = Curve(X) if K is QQ else Curve(X).change_ring(K)
+        point = Y(list(Q.coordinates()))
+        m = Y.multiplicity(point)
+        fibre = f.inverse_image(Q)
+        assert all(closed_point(X, f(P.coordinates())) == Q for P in fibre)
+        degree = sum(P.degree() for P in fibre)
+        assert degree % K.degree() == 0 and 1 <= degree // K.degree() <= m
+        if Y.is_ordinary_singularity(point):
+            assert degree == m * K.degree()
+        else:
+            ordinary = False
+        total += K.degree() * m * (m - 1) // 2
+    assert total <= (n - 1) * (n - 2) // 2 - genus
+    assert total == (n - 1) * (n - 2) // 2 - genus or not ordinary
+
+
+@pytest.mark.parametrize("G, degree", PLANE_MODELS, ids=str)
+def test_plane_model_inverse_image(G, degree):
+    """
+    The points of the canonical model above the singular points of the plane model, see
+    check_singular_points; the inverse map is not defined at the singular points. At the
+    rational points and at the cusps of small degree, the inverse image of the image
+    contains the closed point, and it consists only of this point if the image is smooth.
+    The rational preimages of the image contain the rational points.
+    """
+    X, phi, psi = G.plane_model(maps=True)
+    C = phi.domain()
+    F, = X.defining_polynomials()
+    check_singular_points(phi, G.genus())
+    for Q in singular_closed_points(X):
+        assert all(psi.inverse_image(P) == [] for P in phi.inverse_image(Q))
+    points = [list(P) for P in G.rational_points(5)]
+    points += [c.coordinates() for c in HeegnerPoints(G).cusps() if c.degree() <= 4]
+    for P in points:
+        Q = phi(P)
+        fibre = phi.inverse_image(Q)
+        assert closed_point(C, P) in fibre
+        if any(F.derivative(v)(*Q) for v in X.ambient_space().gens()):
+            assert fibre == [closed_point(C, P)]
+            assert psi.inverse_image(P) == [closed_point(X, Q)]
+        if all(a in QQ for a in P):
+            assert C(P) in phi.rational_preimages(Q)
+
+
+@pytest.mark.parametrize("G", [GammaG(Gamma0(38)), GammaG(Gamma0(51)), GammaG(Gamma1(17)), Gamma_ns_plus(17)], ids=str)
+def test_plane_model_rational_preimages(G):
+    """
+    The rational points of the canonical model are the rational preimages of the rational
+    points of the plane model, also of the singular ones. These curves have only finitely
+    many rational points, and they have small height.
+    """
+    X, phi, psi = G.plane_model(maps=True)
+    points = [P for Q in padic_points(X, 20) for P in phi.rational_preimages(Q)]
+    assert len(points) == len(set(points))
+    assert sorted(points) == sorted(G.rational_points(20))
+
+
+def test_inverse_image_input():
+    """
+    The points of the canonical model of X_0(38) above the two nodes of the plane model,
+    which are conjugate over QQ(sqrt(-3)), given in several ways: the two points above
+    one node are conjugate over a quadratic extension of QQ(sqrt(-3)).
+    """
+    G = GammaG(Gamma0(38))
+    X, phi, psi = G.plane_model(maps=True)
+    Q, = singular_closed_points(X)
+    fibre = phi.inverse_image(Q)
+    assert [P.degree() for P in fibre] == [4]
+    K = Q.field()
+    c = list(Q.coordinates())
+    L = K.extension(polygen(K)**2 - 3, 'b')
+    nodes = Curve(X).singular_points(QQbar)
+    assert len(nodes) == 2
+    for point in [Q, c, [2 * a for a in c], X(K)(c), [L(a) for a in c], nodes[0]]:
+        assert phi.inverse_image(point) == fibre
+    assert phi.rational_preimages(Q) == [] and phi.rational_preimages(X(K)(c)) == []
+    above = phi.rational_preimages(nodes[1])
+    assert len(above) == 2 and all(tuple(phi(P)) == tuple(nodes[1]) for P in above)
+    with pytest.raises(ValueError, match="singular point"):
+        psi(nodes[0])
+    with pytest.raises(ValueError, match="not on the codomain"):
+        phi.inverse_image([1, 2, 3])
+
+
+def test_inverse_image_large_degree():
+    """
+    The plane model of X_ns(13), of degree 8, has a rational node and 12 conjugate nodes,
+    whose field is given by a polynomial with very large coefficients. Above them is a closed
+    point of degree 24 of the canonical model; the computation with a generator of this
+    field did not finish in 9 minutes, and over QQ it takes less than a minute.
+    """
+    G = Gamma_ns(13)
+    X, phi, psi = G.plane_model(maps=True)
+    nodes = singular_closed_points(X)
+    assert sorted(Q.degree() for Q in nodes) == [1, 12]
+    Q = max(nodes, key=lambda Q: Q.degree())
+    assert max(abs(c) for c in Q.field().defining_polynomial().coefficients()) > 10**60
+    P, = phi.inverse_image(Q)
+    assert P.degree() == 24
+    # the image is a singular point; we do not compare closed points, which needs the
+    # embeddings of the field of Q into itself, and this is slow for this large polynomial
+    F, = X.defining_polynomials()
+    image = list(phi(P.coordinates()))
+    assert all(not E(*image) for E in [F] + [F.derivative(v) for v in F.parent().gens()])
+
+
 def rational_normal_curve(rng, n):
     """
     Return a random projective transformation A, and the equations of the image of the
@@ -503,3 +647,77 @@ def test_curve_morphism():
         g([RR(0), RR(0), RR(0), RR(1)])
     # at a point where the polynomials do not vanish, inexact coordinates are fine
     assert g([RR(1), RR(2), RR(4), RR(8)]) == g.codomain()(RR)([RR(1)/4, RR(1)/2, 1])
+
+
+def plane_image(C, forms):
+    """
+    Return the image of a curve under a projection to the plane given by linear forms.
+    """
+    n = C.ambient_space().dimension()
+    R = PolynomialRing(QQ, [f'x{i}' for i in range(n + 1)] + ['y0', 'y1', 'y2'])
+    x, y = R.gens()[:n + 1], R.gens()[n + 1:]
+    ideal = R.ideal([e(*x) for e in C.defining_polynomials()] + [y[i] - f(*x) for i, f in enumerate(forms)])
+    F, = ideal.elimination_ideal(x).gens()
+    P2 = ProjectiveSpace(QQ, 2, 'y')
+    return P2.subscheme([F(*([0] * (n + 1) + list(P2.gens())))])
+
+
+def test_curve_morphism_inverse_image():
+    """
+    Projections of the curve t -> A*(1, t, ..., t^n) to the plane, given by polynomials
+    p_0, p_1, p_2 of degree at most n with a common factor h of degree r, which vanishes at
+    the base points. If the image has degree n - r, then the projection is birational onto
+    it, and we check the points above its singular points, see check_singular_points. The
+    points over QQ and over a quadratic field, the point t = infinity and the base points
+    are in the inverse images of their images, and in their rational preimages. The same
+    map, given by the polynomials multiplied by a linear form, has the same inverse images.
+    """
+    rng = Random(4)
+    t = polygen(QQ, 't')
+
+    def irreducible(r):
+        while True:
+            mu = t**r + sum(rng.randint(-3, 3) * t**i for i in range(r))
+            if r == 0 or mu.is_irreducible():
+                return mu
+
+    tested = 0
+    while tested < 25:
+        n = rng.randint(3, 5)
+        A, equations = rational_normal_curve(rng, n)
+        C = ProjectiveSpace(n, QQ, 'x').subscheme(equations)
+        r = rng.choice([0, 1, 1, 2])
+        h = irreducible(r)
+        polynomials = [h * sum(rng.randint(-3, 3) * t**i for i in range(n - r + 1)) for _ in range(3)]
+        if matrix(QQ, [p.padded_list(n + 1) for p in polynomials]).rank() < 3:
+            continue
+        x = vector(C.ambient_space().gens())
+        forms = [(A.transpose().inverse() * vector(QQ, p.padded_list(n + 1))) * x for p in polynomials]
+        Y = plane_image(C, forms)
+        if Y.defining_polynomials()[0].degree() != n - r:
+            continue
+        tested += 1
+        f = CurveMorphism(C.Hom(Y), forms)
+        check_singular_points(f, 0)
+        K = NumberField(irreducible(2), 'b')
+        values = rng.sample(range(-5, 6), 2) + [K.gen()]
+        if r:
+            values.append(NumberField(h, 'a').gen() if r > 1 else -h[0])
+        points = [A.column(n)] + [A * vector([a**i for i in range(n + 1)]) for a in values]
+        images = [f(list(P)) for P in points]
+        for P, Q in zip(points, images):
+            assert closed_point(C, P) in f.inverse_image(Q)
+            L = P.base_ring().fraction_field()
+            assert C(L)(list(P)) in f.rational_preimages(Q)
+        if tested <= 8:
+            # the same map, given by polynomials of degree two with more base points
+            ell = x[0] + sum(rng.randint(-2, 2) * v for v in x[1:])
+            g = CurveMorphism(C.Hom(Y), [ell * F for F in forms])
+            limits = [image for _, image in g._base_points() if image is not None]
+            assert len(limits) >= 1
+            for Q in images + singular_closed_points(Y) + limits:
+                fibre = f.inverse_image(Q)
+                assert len(g.inverse_image(Q)) == len(fibre) and all(P in fibre for P in g.inverse_image(Q))
+            for Q in images:
+                above = f.rational_preimages(Q)
+                assert len(g.rational_preimages(Q)) == len(above) and set(g.rational_preimages(Q)) == set(above)

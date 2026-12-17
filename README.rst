@@ -576,10 +576,48 @@ the quintic, and the inverse map gives back all four cusps::
     sage: [psi(phi(Q)) == Q for Q in P]
     [True, True, True, True]
 
-Not every point can be recovered. For example, two of the four rational cusps of X₀(51)
-are mapped to singular points of its plane sextic, and there the inverse map is not
-defined; it raises an error. The inverse takes little time on top of the plane model: 0.3
-seconds for X_ns⁺(19), whose plane model takes five seconds.
+The inverse takes little time on top of the plane model: 0.3 seconds for X_ns⁺(19), whose
+plane model takes five seconds.
+
+At the singular points of the plane model the inverse is not defined. There the method
+``inverse_image`` of the first map gives the points of the canonical model that are mapped
+to a point, as closed points, and the method ``rational_preimages`` gives the rational
+ones. For example, two of the four rational cusps of X₀(51) are mapped to singular points
+of its plane sextic, and ``rational_preimages`` gives them back::
+
+    sage: G = GammaG(Gamma0(51))
+    sage: X, phi, psi = G.plane_model(maps=True)
+    sage: P = G.rational_points(5); P
+    [(0 : 0 : 0 : 1 : 0), (0 : 0 : 1 : 1 : 0), (1 : 1 : -1 : 1 : 0), (1 : 1 : 2 : 1 : 0)]
+    sage: Q = [phi(R) for R in P]; Q
+    [(0 : 1 : 0), (1 : 1 : 0), (0 : 2 : 1), (1 : 0 : 0)]
+    sage: [Curve(X).is_singular(R) for R in Q]
+    [True, False, False, True]
+    sage: [phi.rational_preimages(R) == [S] for R, S in zip(Q, P)]
+    [True, True, True, True]
+
+Every rational point of the canonical model is mapped to a rational point of the plane
+model. So the rational points of the canonical model are the rational preimages of the
+rational points of the plane model. For example, the plane model of X_ns⁺(17) has nine
+rational points of height at most 10, and they give back the seven rational points of
+X_ns⁺(17). Two of the nine are a triple point and a node, and no rational point is mapped
+to them: the points above them are conjugate over fields of degree three and two::
+
+    sage: from modsym_gl2.points import rational_points
+    sage: G = Gamma_ns_plus(17)
+    sage: X, phi, psi = G.plane_model(maps=True)
+    sage: Q = rational_points(X, 10); len(Q)
+    9
+    sage: sorted(R for T in Q for R in phi.rational_preimages(T)) == sorted(G.rational_points(10))
+    True
+    sage: S = Curve(X).singular_points(); S
+    [(-1 : 1 : 1), (0 : 1 : 0)]
+    sage: [Curve(X).multiplicity(R) for R in S]
+    [3, 2]
+    sage: [phi.rational_preimages(R) for R in S]
+    [[], []]
+    sage: [[R.degree() for R in phi.inverse_image(T)] for T in S]
+    [[3], [2]]
 
 
 Heegner points
