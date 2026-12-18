@@ -376,6 +376,50 @@ class ModularFormsSpace_gammaG(SageObject):
             return ZZ(self._group.dimension_cusp_forms(self._weight))
         return ZZ(self._group.dimension_modular_forms(self._weight))
 
+    def dimension_by_level(self, method='charpoly', proof=True):
+        r"""
+        Return the dimensions of the parts of this space of cusp forms that belong to the
+        newforms of each level.
+
+        This is the method
+        :meth:`~modsym_gl2.group.GammaG_class.dimension_cusp_forms_by_level` of the group;
+        see there for the options ``method`` and ``proof``. The determinants of the
+        elements of `G` must be all units.
+
+        OUTPUT: a dictionary; its keys are the levels of the newforms, in increasing order,
+        and its values add up to :meth:`dimension`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: S = CuspForms(G, 4); S.dimension()
+            27
+            sage: S.dimension_by_level()
+            {11: 4, 121: 23}
+            sage: S.dimension_by_level(method='newform')
+            {11: 4, 121: 23}
+
+        A group `\Gamma_H(N)` of Sage gives a group `\Gamma_G` with the same cusp forms. The
+        newform of level 11 occurs twice, as `f(z)` and `f(3z)`::
+
+            sage: S = CuspForms(GammaG(GammaH(33, [4])), 2)
+            sage: S.dimension(), CuspForms(GammaH(33, [4]), 2).dimension()
+            (5, 5)
+            sage: S.dimension_by_level()
+            {11: 2, 33: 3}
+
+        TESTS::
+
+            sage: ModularForms(G, 4).dimension_by_level()
+            Traceback (most recent call last):
+            ...
+            ValueError: only spaces of cusp forms have dimensions by level; use the method cuspidal_submodule
+        """
+        if not self._cuspidal:
+            raise ValueError("only spaces of cusp forms have dimensions by level; use the method cuspidal_submodule")
+        return self._group.dimension_cusp_forms_by_level(self._weight, method=method, proof=proof)
+
     @cached_method
     def base_ring(self):
         r"""

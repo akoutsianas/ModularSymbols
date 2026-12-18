@@ -6,9 +6,10 @@ symbols, so the Hecke operators are an independent check of both.
 import random
 
 import pytest
-from sage.all import (CC, GL, QQ, CuspForms as SageCuspForms, Gamma0, Gamma1, GammaH, I, Integer,
-                      ModularForms as SageModularForms, SL2Z, Zmod, euler_phi, exp, gcd, inverse_mod,
-                      matrix, pi, set_random_seed)
+from sage.all import (CC, GL, QQ, CuspForms as SageCuspForms, DirichletGroup, Gamma0, Gamma1, GammaH, I, Integer,
+                      ModularForms as SageModularForms, SL2Z, Zmod, divisors, euler_phi, exp, gcd, inverse_mod,
+                      matrix, number_of_divisors, pi, set_random_seed)
+from sage.modular.dims import dimension_new_cusp_forms
 
 from modsym_gl2.all import (CuspForms, GammaG, Gamma_ns, Gamma_ns_plus, Gamma_S4, Gamma_sp_plus,
                             ModularForms, ModularSymbols)
@@ -176,3 +177,27 @@ def test_cusp_forms(G, k):
     for X in (S, M):
         f, g = X.q_expansion_basis(5), X.q_expansion_basis(X.sturm_bound() + 10)
         assert [x.add_bigoh(5) for x in g] == f
+
+
+@pytest.mark.parametrize("N,H,k", [(13, [3], 2), (15, [4], 2), (16, [9], 3), (21, [4], 2), (28, [9], 2), (33, [4], 2),
+                                   (44, [5], 2), (45, [4], 2), (52, [3], 2), (13, [3], 4), (25, [6], 2), (20, [9], 3)],
+                         ids=str)
+def test_dimension_by_level(N, H, k):
+    """
+    The cusp forms on Gamma_H(N) are the sum of the spaces S_k(N, eps) for the characters eps
+    that are trivial on H, and a newform of level L occurs sigma_0(N/L) times in S_k(N, eps).
+    """
+    expected = {}
+    for eps in DirichletGroup(N):
+        if all(eps(h) == 1 for h in H):
+            for L in divisors(N):
+                if L % eps.conductor() == 0:
+                    d = number_of_divisors(N // L) * dimension_new_cusp_forms(eps.restrict(L), k)
+                    if d:
+                        expected[L] = expected.get(L, 0) + d
+    S = CuspForms(GammaG(GammaH(N, H)), k)
+    assert sum(expected.values()) == S.dimension() == SageCuspForms(GammaH(N, H), k).dimension()
+    for method in ("charpoly", "newform"):
+        assert S.dimension_by_level(method=method) == dict(sorted(expected.items()))
+    with pytest.raises(ValueError, match="only spaces of cusp forms"):
+        ModularForms(GammaG(GammaH(N, H)), k).dimension_by_level()

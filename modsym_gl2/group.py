@@ -2999,6 +2999,122 @@ class GammaG_class(CongruenceSubgroupBase):
                 C = C.gcd(N * m)
         return C
 
+    def dimension_cusp_forms_by_level(self, weight=2, method='charpoly', proof=True):
+        r"""
+        Return the dimensions of the parts of the cusp forms on `\Gamma_G` that belong to the
+        newforms of each level.
+
+        INPUT:
+
+        - ``weight`` -- integer (default: `2`); at least two
+
+        - ``method`` -- string (default: ``'charpoly'``); how the level of the newform of
+          each simple part of the cusp forms is found, see ALGORITHM:
+
+          - ``'charpoly'`` -- from characteristic polynomials of Hecke operators
+
+          - ``'newform'`` -- from the newform, see
+            :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`
+
+        - ``proof`` -- boolean (default: ``True``); if it is ``False``, then the newforms are
+          found by comparing only a few eigenvalues. It is used for ``method='newform'``,
+          and for ``method='charpoly'`` only for the parts whose level is not determined by
+          ten prime numbers
+
+        OUTPUT: a dictionary. Its keys are the levels `L` of the newforms whose eigenvalues
+        occur in the cusp forms of the given weight on `\Gamma_G`, in increasing order, and
+        the value at `L` is the dimension of the subspace of the cusp forms that belong to
+        newforms of level `L`. So the values add up to the dimension of the cusp forms, see
+        :meth:`dimension_cusp_forms`, and the levels divide :meth:`newform_level_bound`. The
+        same dictionary is returned by ``CuspForms(G, weight).dimension_by_level()``, see
+        :meth:`~modsym_gl2.modular_forms.ModularFormsSpace_gammaG.dimension_by_level`.
+
+        A cusp form belongs to a newform `f` if it is an eigenvector of the Hecke operators
+        `T_n`, where `n` is prime to the level of `G`, with the same eigenvalues as `f`. The
+        determinants of `G` must be all units. Otherwise only the operators `T_n` with `n`
+        in `\det(G)` are defined, and they determine a newform only up to twists, which can
+        have other levels.
+
+        ALGORITHM:
+
+        The cuspidal modular symbols of sign one are isomorphic to the cusp forms as modules
+        over the Hecke algebra. We decompose them into simple parts, and find the level of
+        the newform `f` of each part `A`.
+
+        For ``method='charpoly'``, let `h` be the minimal polynomial of a Hecke operator
+        `T_p` on `A`. For each level `L`, we count how often `h` divides the characteristic
+        polynomial of `T_p` on the cusp forms of level `L` with the character of `f`. A
+        newform of level `M` occurs `\sigma_0(L/M)` times at level `L`, as `g(dz)` for the
+        divisors `d` of `L/M`. So these numbers give the levels of the newforms whose
+        eigenvalue `a_p` is a root of `h`, and the level of `f` is one of them. We use
+        further prime numbers until only one level is left; if ten prime numbers are not
+        enough, then we find the newform. This method computes no subspaces for the groups
+        `\Gamma_0(L)` or the characters modulo `L`, only characteristic polynomials.
+
+        For ``method='newform'``, we find the newform of each part, see
+        :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`.
+
+        Both methods take much longer than :meth:`dimension_cusp_forms`, which uses a
+        formula.
+
+        EXAMPLES:
+
+        The cusp forms of weight two on `X_{D_{10}}(11)`, of genus six, belong to the
+        newform of level 11, which occurs twice, and to the four newforms of level 121::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.dimension_cusp_forms_by_level()
+            {11: 2, 121: 4}
+            sage: d = G.dimension_cusp_forms_by_level(4); d
+            {11: 4, 121: 23}
+            sage: sum(d.values()) == G.dimension_cusp_forms(4)
+            True
+            sage: G.dimension_cusp_forms_by_level(4, method='newform')
+            {11: 4, 121: 23}
+
+        For `\Gamma_0(N)` these are the dimensions of the old and the new subspaces. The
+        newform of level 11 occurs twice in level 33, as `f(z)` and `f(3z)`::
+
+            sage: GammaG(Gamma0(33)).dimension_cusp_forms_by_level()
+            {11: 2, 33: 1}
+
+        By a theorem of Chen, the Jacobian of `X_{ns}^+(p)` is isogenous to the new part of
+        the Jacobian of `X_0^+(p^2)`, so all newforms have level `p^2`::
+
+            sage: Gamma_ns_plus(13).dimension_cusp_forms_by_level()
+            {169: 3}
+
+        TESTS::
+
+            sage: Gamma_ns_plus(13).dimension_cusp_forms_by_level(3)
+            {}
+            sage: Gamma_ns_plus(13).dimension_cusp_forms_by_level(method='newform', proof=False)
+            {169: 3}
+            sage: GammaG(7, [[-1, 0, 0, -1]]).dimension_cusp_forms_by_level()
+            Traceback (most recent call last):
+            ...
+            ValueError: the determinants of G must be all units modulo the level
+            sage: Gamma_ns_plus(13).dimension_cusp_forms_by_level(method='trace')
+            Traceback (most recent call last):
+            ...
+            ValueError: the method must be 'charpoly' or 'newform'
+        """
+        from .newform import _newform_level
+        if method not in ('charpoly', 'newform'):
+            raise ValueError("the method must be 'charpoly' or 'newform'")
+        if not self.has_surjective_determinant():
+            raise ValueError("the determinants of G must be all units modulo the level")
+        S = self.modular_symbols(sign=1, weight=weight).cuspidal_submodule()
+        cache = {}
+        result = {}
+        for A in S.decomposition():
+            L = _newform_level(A, cache) if method == 'charpoly' else None
+            if L is None:
+                L = A.newform(proof=proof).level()
+            result[L] = result.get(L, 0) + A.dimension()
+        return {L: result[L] for L in sorted(result)}
+
     def hecke_bound(self, weight=2):
         r"""
         Return an integer `B` such that the Hecke operators `T_n` with `n \le

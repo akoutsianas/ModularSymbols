@@ -287,6 +287,20 @@ the following group, Γ_G is the group ±Γ(7)::
     q + q^2 - q^4 + O(q^6) 49 1
     q + zeta3*q^2 + (zeta3 + 1)*q^4 + O(q^6) 49 7
 
+Only the dimensions of the parts of the cusp forms that belong to the newforms of each
+level are given by the method ``dimension_by_level`` of the space of cusp forms. They add
+up to the dimension of the cusp forms, which ``dimension`` computes much faster, with a
+formula. By default the levels are found from characteristic polynomials of Hecke
+operators, and ``method='newform'`` finds the newform of each part instead::
+
+    sage: CuspForms(G, 2).dimension_by_level(), CuspForms(G, 2).dimension()
+    ({49: 3}, 3)
+    sage: CuspForms(G, 2).dimension_by_level(method='newform')
+    {49: 3}
+
+The methods ``dimension_cusp_forms_by_level`` and ``dimension_cusp_forms`` of the group
+give the same numbers.
+
 The Hecke operators T_n are defined if n is prime to N. For the prime numbers that
 divide N, and for maps between the spaces for different groups, one can use any
 double coset, and the degeneracy maps::
@@ -314,8 +328,10 @@ the cusp infinity. In general their coefficients are in a cyclotomic field::
 The forms in this basis are defined over ℚ, as differentials on the modular curve, if
 the determinants of the elements of G are all units modulo N.
 
-The space of modular forms also contains the Eisenstein series. A modular form in it is
-zero if the coefficients of q⁰, …, q^B of its Fourier expansion are zero, where B is
+The space of modular forms also contains the Eisenstein series. The dimensions of the
+spaces come from a formula with the genus, the cusps and the elliptic points, so
+``dimension()`` computes no forms. A modular form in the space is zero if the
+coefficients of q⁰, …, q^B of its Fourier expansion are zero, where B is
 ``sturm_bound()``. The coefficients belong to ``coefficient_field()``::
 
     sage: M = ModularForms(Gamma_ns_plus(13), 2); M

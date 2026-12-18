@@ -3,12 +3,14 @@ Compare the systems of Hecke eigenvalues with newforms.
 """
 
 import pytest
-from sage.all import (QQ, DirichletGroup, EllipticCurve, Gamma, Gamma0, Gamma1, Newforms, polygen,
-                      primes_first_n)
+from sage.all import (QQ, DirichletGroup, EllipticCurve, Gamma, Gamma0, Gamma1, Newforms, divisors,
+                      number_of_divisors, polygen, primes_first_n)
+from sage.modular.dims import dimension_new_cusp_forms
 
 from modsym_gl2.all import (GammaG, Gamma_ns, Gamma_ns_plus, Gamma_S4, Gamma_sp_plus,
                             ModularSymbols)
-from modsym_gl2.newform import analytic_rank
+import modsym_gl2.newform as newform_module
+from modsym_gl2.newform import _newform_level, analytic_rank
 
 
 def minpoly(x):
@@ -87,3 +89,68 @@ def test_elliptic_curves(E, rank):
     E = EllipticCurve(E)
     assert E.conductor() == [11, 37, 389, 5077][rank]
     assert analytic_rank(E.modular_form()) == rank
+
+
+@pytest.mark.parametrize("method", ["charpoly", "newform"])
+@pytest.mark.parametrize("group,N,k", [
+    ("Gamma0", 22, 2), ("Gamma0", 33, 2), ("Gamma0", 44, 2), ("Gamma0", 45, 2), ("Gamma0", 54, 2), ("Gamma0", 64, 2),
+    ("Gamma0", 98, 2), ("Gamma0", 128, 2), ("Gamma0", 144, 2), ("Gamma0", 196, 2), ("Gamma0", 200, 2),
+    ("Gamma0", 22, 4), ("Gamma0", 26, 4), ("Gamma0", 64, 4), ("Gamma1", 13, 2), ("Gamma1", 16, 2), ("Gamma1", 18, 2),
+    ("Gamma1", 25, 2), ("Gamma1", 7, 3), ("Gamma1", 10, 4)])
+def test_dimension_by_level_classical(group, N, k, method):
+    """
+    For Gamma_0(N) and Gamma_1(N), the newforms of level L that divides N occur with the
+    multiplicity sigma_0(N/L), as f(dz) for the divisors d of N/L. For the levels 64, 98,
+    128, 144, 196 and 200 there are newforms with complex multiplication, and the method
+    'charpoly' needs several prime numbers.
+    """
+    group = {"Gamma0": Gamma0, "Gamma1": Gamma1}[group]
+    expected = {L: number_of_divisors(N // L) * dimension_new_cusp_forms(group(L), k) for L in divisors(N)}
+    expected = {L: d for L, d in expected.items() if d}
+    assert GammaG(group(N)).dimension_cusp_forms_by_level(k, method=method) == expected
+
+
+@pytest.mark.parametrize("method", ["charpoly", "newform"])
+@pytest.mark.parametrize("G,expected", [
+    (GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]]), {11: 2, 121: 4}),
+    (Gamma_ns_plus(11), {121: 1}), (Gamma_ns_plus(13), {169: 3}), (Gamma_ns_plus(17), {289: 6}),
+    (Gamma_sp_plus(11), {11: 1, 121: 1}), (Gamma_sp_plus(13), {169: 3}),
+    (GammaG(7, [[1, 0, 0, 3], [-1, 0, 0, -1]]), {49: 3})], ids=str)
+def test_dimension_by_level(G, expected, method):
+    """
+    The Jacobian of X_ns+(p) is isogenous to the new part of the Jacobian of X_0+(p^2), by a
+    theorem of Chen, and X_sp+(p) is isomorphic to X_0+(p^2). For X_D10(11) and for the
+    group +-Gamma(7), whose newforms have the trivial character and a character of
+    conductor 7, see the README.
+    """
+    assert G.dimension_cusp_forms_by_level(method=method) == expected
+    assert sum(expected.values()) == G.dimension_cusp_forms(2)
+
+
+@pytest.mark.parametrize("G,k", [
+    (GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]]), 4), (GammaG(7, [[1, 0, 0, 3], [-1, 0, 0, -1]]), 2),
+    (Gamma_ns_plus(13), 4), (Gamma_ns(8), 4), (GammaG(Gamma0(196)), 2), (GammaG(Gamma1(13)), 2),
+    (GammaG(Gamma1(22)), 2), (GammaG(Gamma1(9)), 4), (GammaG(Gamma1(7)), 3)], ids=str)
+def test_newform_level(G, k):
+    """
+    The level from the characteristic polynomials is the level of the newform, for each
+    simple part.
+    """
+    assert G.has_surjective_determinant()
+    S = ModularSymbols(G, k, sign=1).cuspidal_submodule()
+    cache = {}
+    for A in S.decomposition():
+        assert _newform_level(A, cache) == A.newform('b').level()
+
+
+def test_newform_level_fallback(monkeypatch):
+    """
+    If the characteristic polynomials do not determine the level, then the newform is found.
+    For Gamma_0(64), the newforms of levels 32 and 64 have complex multiplication by Q(i), so
+    T_3 does not separate them.
+    """
+    S = ModularSymbols(GammaG(Gamma0(64)), 2, sign=1).cuspidal_submodule()
+    assert [_newform_level(A, number_of_primes=1) for A in S.decomposition()] == [None, None]
+    assert [_newform_level(A, number_of_primes=2) for A in S.decomposition()] == [64, 32]
+    monkeypatch.setattr(newform_module, "_newform_level", lambda A, cache: None)
+    assert GammaG(Gamma0(64)).dimension_cusp_forms_by_level() == {32: 2, 64: 1}

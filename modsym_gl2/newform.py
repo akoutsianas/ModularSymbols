@@ -43,6 +43,10 @@ We know that `f` exists. So the candidate is the right one if `T_p =
 P_p(\theta)` for all prime numbers `p` up to a Sturm bound, which is the number
 returned by :meth:`~modsym_gl2.group.GammaG_class.hecke_bound`. To test this, we
 only need one row of the matrix of each operator `T_p`.
+
+If only the level of `f` is needed, it can be found faster from characteristic
+polynomials of Hecke operators, see
+:meth:`~modsym_gl2.group.GammaG_class.dimension_cusp_forms_by_level`.
 """
 
 # ****************************************************************************
@@ -51,8 +55,10 @@ only need one row of the matrix of each operator `T_p`.
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
+from sage.arith.misc import number_of_divisors, primes_first_n
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
+from sage.matrix.special import block_matrix
 from sage.misc.cachefunc import cached_method
 from sage.misc.verbose import verbose
 from sage.modular.arithgroup.congroup_gamma0 import Gamma0_constructor as Gamma0
@@ -509,3 +515,133 @@ def _kernel_on(A, V, g):
                 return W
         return V.zero_submodule()
     return A.kernel_on(V, poly=g, check=False)
+
+
+@quiet
+def _newform_level(A, cache=None, number_of_primes=10):
+    r"""
+    Return the level of the newform of a simple part of the cuspidal modular symbols.
+
+    The level is found from characteristic polynomials of Hecke operators. This is faster
+    than finding the newform with :func:`newform_of_eigensystem`.
+
+    INPUT:
+
+    - ``A`` -- simple part of the cuspidal modular symbols over the rational numbers for a
+      group `\Gamma_G`, as in the output of the method ``decomposition``; all units must
+      be in `\det(G)`
+
+    - ``cache`` -- dictionary (default: ``None``); it keeps the characteristic polynomials
+      of the Hecke operators on Sage's spaces of modular symbols, so that they are
+      computed only once for all parts of a space
+
+    - ``number_of_primes`` -- integer (default: `10`); the largest number of prime numbers
+      that are used
+
+    OUTPUT: the level of the newform of ``A``; ``None`` if the first ``number_of_primes``
+    prime numbers that do not divide the level of `G` do not determine it
+
+    ALGORITHM:
+
+    Let `f` be the newform of ``A`` and `\varepsilon` its character, let `p` be a prime
+    number that does not divide the level of `G`, and let `h` be the minimal polynomial of
+    `T_p` on ``A``. For each divisor `L` of the number `C` returned by
+    :meth:`~modsym_gl2.group.GammaG_class.newform_level_bound`, let `e_L` be the
+    multiplicity of `h` in the characteristic polynomial over `\QQ` of `T_p` on the
+    cuspidal modular symbols of sign `1` for `\varepsilon` modulo `L`. A newform `g` of
+    level `M` occurs `\sigma_0(L/M)` times at level `L`, as `g(dz)` for the divisors `d`
+    of `L/M`. So
+
+    .. MATH::
+
+        e_L = \sum_{M \mid L} \sigma_0(L/M) \, n_M,
+
+    where `n_M` is the number of newforms of level `M`, with the character `\varepsilon`
+    or one of its conjugates, whose eigenvalue `a_p` is a given root of `h`. We compute
+    the numbers `n_M` from these equations. The level of `f` is one of the levels `M`
+    with `n_M > 0`. We keep the levels that pass this test for all prime numbers; if only
+    one is left, then it is the level of `f`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.newform import _newform_level
+        sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+        sage: S = ModularSymbols(G, 2, sign=1).cuspidal_submodule()
+        sage: [_newform_level(A) for A in S.decomposition()]
+        [121, 121, 121, 121, 11]
+        sage: [A.newform().level() for A in S.decomposition()]
+        [121, 121, 121, 121, 11]
+
+    One of the two newforms for the group `\pm\Gamma(7)` has a character of conductor 7::
+
+        sage: S = ModularSymbols(GammaG(7, [[1, 0, 0, 3], [-1, 0, 0, -1]]), 2, sign=1).cuspidal_submodule()
+        sage: [_newform_level(A) for A in S.decomposition()]
+        [49, 49]
+
+    The newforms of levels 32 and 64 have complex multiplication by `\QQ(i)`, so `a_3 = 0`
+    for both, and we also need `T_5`::
+
+        sage: S = ModularSymbols(GammaG(Gamma0(64)), 2, sign=1).cuspidal_submodule()
+        sage: [(A.dimension(), _newform_level(A)) for A in S.decomposition()]
+        [(1, 64), (2, 32)]
+        sage: [_newform_level(A, number_of_primes=1) for A in S.decomposition()]
+        [None, None]
+    """
+    G, k = A.group(), A.weight()
+    N, C = ZZ(G.level()), G.newform_level_bound()
+    if cache is None:
+        cache = {}
+    primitive = cyclotomic_character(A.eigensystem())[0].primitive_character()
+
+    def group(L):
+        return Gamma0(L) if primitive.is_trivial() else primitive.extend(L)
+
+    def factors(L, p):
+        # the irreducible factors of the characteristic polynomial of T_p at level L
+        key = (group(L), k, p)
+        if key not in cache:
+            X = SageModularSymbols(group(L), k, sign=1).cuspidal_submodule()
+            cache[key] = dict(_absolute_charpoly(X.hecke_matrix(p)).factor())
+        return cache[key]
+
+    levels = [L for L in C.divisors() if L % primitive.conductor() == 0]
+    new = {L: dimension_new_cusp_forms(group(L), k) > 0 for L in levels}
+    candidates = [L for L in levels if new[L]]
+    primes = [p for p in primes_first_n(number_of_primes + len(N.prime_factors())) if N % p]
+    for p in primes[:number_of_primes]:
+        if len(candidates) <= 1:
+            break
+        h = A.hecke_polynomial(p).factor()[0][0]
+        n = {}
+        for L in levels:
+            # the levels that divide no candidate are not needed
+            if any(M % L == 0 for M in candidates):
+                n[L] = (factors(L, p).get(h, 0) - sum(number_of_divisors(L // M) * n[M] for M in n if L % M == 0)
+                        if new[L] else 0)
+        candidates = [L for L in candidates if n[L] > 0]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _absolute_charpoly(T):
+    r"""
+    Return the characteristic polynomial over the rational numbers of a matrix over a
+    number field.
+
+    This is the characteristic polynomial of the matrix as a map of vector spaces over
+    `\QQ`, that is, the product of the conjugates of its characteristic polynomial.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _absolute_charpoly
+        sage: K.<i> = QuadraticField(-1)
+        sage: _absolute_charpoly(matrix(K, [[i, 1], [0, 2]]))
+        x^4 - 4*x^3 + 5*x^2 - 4*x + 4
+        sage: _absolute_charpoly(matrix(QQ, [[1, 2], [3, 4]]))
+        x^2 - 5*x - 2
+        sage: _absolute_charpoly(matrix(K, 0))
+        1
+    """
+    if T.base_ring() is QQ or not T.nrows():
+        return T.charpoly().change_ring(QQ)
+    return block_matrix(QQ, [[a.matrix() for a in row] for row in T.rows()], subdivide=False).charpoly()
