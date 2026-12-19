@@ -3043,16 +3043,23 @@ class GammaG_class(CongruenceSubgroupBase):
 
         For ``method='charpoly'``, let `h` be the minimal polynomial of a Hecke operator
         `T_p` on `A`. For each level `L`, we count how often `h` divides the characteristic
-        polynomial of `T_p` on the cusp forms of level `L` with the character of `f`. A
-        newform of level `M` occurs `\sigma_0(L/M)` times at level `L`, as `g(dz)` for the
-        divisors `d` of `L/M`. So these numbers give the levels of the newforms whose
-        eigenvalue `a_p` is a root of `h`, and the level of `f` is one of them. We use
-        further prime numbers until only one level is left; if ten prime numbers are not
-        enough, then we find the newform. This method computes no subspaces for the groups
-        `\Gamma_0(L)` or the characters modulo `L`, only characteristic polynomials.
+        polynomial over `\QQ` of `T_p` on the cusp forms of level `L` with the character of `f`
+        and its conjugates. A newform of level `M` occurs `\sigma_0(L/M)` times at level `L`,
+        as `g(dz)` for the divisors `d` of `L/M`. So these numbers give the levels of the
+        newforms whose eigenvalue `a_p` is a root of `h`, and the level of `f` is one of them.
+        We use further prime numbers until only one level is left. This method needs no
+        eigenspaces for the groups `\Gamma_0(L)` or the characters modulo `L`, only
+        characteristic polynomials, and for the groups `\Gamma_{\mathrm{ns}}^+(p)` it does not
+        even need them for the level `p^2` of the newforms. If ten prime numbers are not
+        enough, then we find the newform, as for ``method='newform'``. We do the same if the
+        cusp forms of some possible level have a dimension larger than 100 and larger than four
+        times the dimension of the cusp forms on `\Gamma_G`. This is typical if the level of
+        `G` is not a prime power: the possible levels are the divisors of
+        :meth:`newform_level_bound`, which can be much larger than the levels of the newforms.
 
         For ``method='newform'``, we find the newform of each part, see
-        :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`.
+        :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`. This stops at the level
+        of the newform, but it computes eigenspaces for the levels that are smaller or equal.
 
         Both methods take much longer than :meth:`dimension_cusp_forms`, which uses a
         formula.
@@ -3073,7 +3080,10 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: G.dimension_cusp_forms_by_level(4, method='newform')
             {11: 4, 121: 23}
 
-        For `\Gamma_0(N)` these are the dimensions of the old and the new subspaces. The
+        For `\Gamma_0(N)` the value at a divisor `L` of `N` is `\sigma_0(N/L)` times the
+        dimension of the new cusp forms of level `L`, as the newforms of level `L` occur as
+        `f(dz)` for the divisors `d` of `N/L`. So the value at `L = N` is the dimension of the
+        new subspace, and the other values add up to the dimension of the old subspace. The
         newform of level 11 occurs twice in level 33, as `f(z)` and `f(3z)`::
 
             sage: GammaG(Gamma0(33)).dimension_cusp_forms_by_level()

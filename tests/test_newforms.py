@@ -154,3 +154,28 @@ def test_newform_level_fallback(monkeypatch):
     assert [_newform_level(A, number_of_primes=2) for A in S.decomposition()] == [64, 32]
     monkeypatch.setattr(newform_module, "_newform_level", lambda A, cache: None)
     assert GammaG(Gamma0(64)).dimension_cusp_forms_by_level() == {32: 2, 64: 1}
+
+
+def test_newform_level_without_the_largest_level():
+    """
+    The newforms for X_ns+(11) in weight 4 have level 121. The only other level with newforms
+    is 11, and it is excluded, so we need no characteristic polynomial for the level 121.
+    """
+    S = ModularSymbols(Gamma_ns_plus(11), 4, sign=1).cuspidal_submodule()
+    cache = {}
+    assert [_newform_level(A, cache) for A in S.decomposition()] == [121] * 4
+    assert {key[0].level() for key in cache} == {11}
+
+
+def test_newform_level_size_guard():
+    """
+    The characteristic polynomials are not used if the cusp forms of a possible level are much
+    larger than the cusp forms on the group; then the newform is found. Both give the same levels.
+    """
+    G = Gamma_ns_plus(7).intersection(Gamma0(2))
+    S = ModularSymbols(G, 4, sign=1).cuspidal_submodule()
+    levels = [A.newform('b').level() for A in S.decomposition()]
+    assert sorted(levels) == [49, 49, 98, 98, 98]
+    assert [_newform_level(A) for A in S.decomposition()] == levels
+    assert [_newform_level(A, max_dimension=0) for A in S.decomposition()] == [None] * len(levels)
+    assert G.dimension_cusp_forms_by_level(4, method='charpoly') == G.dimension_cusp_forms_by_level(4, method='newform')

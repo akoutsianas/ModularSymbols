@@ -62,7 +62,7 @@ from sage.matrix.special import block_matrix
 from sage.misc.cachefunc import cached_method
 from sage.misc.verbose import verbose
 from sage.modular.arithgroup.congroup_gamma0 import Gamma0_constructor as Gamma0
-from sage.modular.dims import dimension_new_cusp_forms
+from sage.modular.dims import dimension_cusp_forms, dimension_new_cusp_forms
 from sage.modular.dirichlet import DirichletGroup
 from sage.modular.modform.constructor import CuspForms
 from sage.modular.modform.element import Newform
@@ -518,12 +518,14 @@ def _kernel_on(A, V, g):
 
 
 @quiet
-def _newform_level(A, cache=None, number_of_primes=10):
+def _newform_level(A, cache=None, number_of_primes=10, max_dimension=100):
     r"""
     Return the level of the newform of a simple part of the cuspidal modular symbols.
 
     The level is found from characteristic polynomials of Hecke operators. This is faster
-    than finding the newform with :func:`newform_of_eigensystem`.
+    than finding the newform with :func:`newform_of_eigensystem` if the spaces of cusp forms
+    for the possible levels are not much larger than the cusp forms on `G`, see
+    ``max_dimension``.
 
     INPUT:
 
@@ -538,8 +540,13 @@ def _newform_level(A, cache=None, number_of_primes=10):
     - ``number_of_primes`` -- integer (default: `10`); the largest number of prime numbers
       that are used
 
+    - ``max_dimension`` -- integer (default: `100`); the method is not used if there is a
+      possible level whose space of cusp forms has a dimension larger than ``max_dimension``
+      and than four times the dimension of the cusp forms on `G`
+
     OUTPUT: the level of the newform of ``A``; ``None`` if the first ``number_of_primes``
-    prime numbers that do not divide the level of `G` do not determine it
+    prime numbers that do not divide the level of `G` do not determine it, or if the method is
+    not used because of ``max_dimension``
 
     ALGORITHM:
 
@@ -561,6 +568,18 @@ def _newform_level(A, cache=None, number_of_primes=10):
     the numbers `n_M` from these equations. The level of `f` is one of the levels `M`
     with `n_M > 0`. We keep the levels that pass this test for all prime numbers; if only
     one is left, then it is the level of `f`.
+
+    We compute the numbers `n_M` for the levels in increasing order. The levels that have not
+    been reached are still possible, so we stop as soon as the levels with `n_M > 0` and the
+    levels that have not been reached are at most one. For example, if all levels except the
+    largest one are excluded, then the largest level is the level of `f`, and we do not need
+    the characteristic polynomial for it. This is the usual case for the groups
+    `\Gamma_{\mathrm{ns}}^+(p)`.
+
+    The levels can be much larger than the levels of the newforms, for example if the level
+    of `G` is composite. Then the spaces of cusp forms for the largest levels are much
+    larger than the cusp forms on `\Gamma_G`, and :func:`newform_of_eigensystem` is faster,
+    since it stops at the level of the newform; see ``max_dimension``.
 
     EXAMPLES::
 
@@ -587,6 +606,28 @@ def _newform_level(A, cache=None, number_of_primes=10):
         [(1, 64), (2, 32)]
         sage: [_newform_level(A, number_of_primes=1) for A in S.decomposition()]
         [None, None]
+
+    The newforms for `X_{\mathrm{ns}}^+(11)` in weight four have level 121. We only need the
+    characteristic polynomials for the level 11, since this is the only other level with
+    newforms, and it is excluded::
+
+        sage: S = ModularSymbols(Gamma_ns_plus(11), 4, sign=1).cuspidal_submodule()
+        sage: cache = {}
+        sage: [_newform_level(A, cache) for A in S.decomposition()]
+        [121, 121, 121, 121]
+        sage: sorted({key[0].level() for key in cache})
+        [11]
+
+    The cusp forms for the level 196 are much larger than the cusp forms on the intersection
+    of `X_{\mathrm{ns}}^+(7)` with `\Gamma_0(2)` if ``max_dimension`` is small. Then we do
+    not use the method::
+
+        sage: G = Gamma_ns_plus(7).intersection(Gamma0(2))
+        sage: S = ModularSymbols(G, 4, sign=1).cuspidal_submodule()
+        sage: [_newform_level(A) for A in S.decomposition()]
+        [98, 98, 98, 49, 49]
+        sage: [_newform_level(A, max_dimension=0) for A in S.decomposition()]
+        [None, None, None, None, None]
     """
     G, k = A.group(), A.weight()
     N, C = ZZ(G.level()), G.newform_level_bound()
@@ -608,18 +649,30 @@ def _newform_level(A, cache=None, number_of_primes=10):
     levels = [L for L in C.divisors() if L % primitive.conductor() == 0]
     new = {L: dimension_new_cusp_forms(group(L), k) > 0 for L in levels}
     candidates = [L for L in levels if new[L]]
+    if len(candidates) > 1 and (max(dimension_cusp_forms(group(L), k) for L in candidates)
+                                > max(max_dimension, 4 * G.dimension_cusp_forms(k))):
+        return None
     primes = [p for p in primes_first_n(number_of_primes + len(N.prime_factors())) if N % p]
     for p in primes[:number_of_primes]:
         if len(candidates) <= 1:
             break
         h = A.hecke_polynomial(p).factor()[0][0]
         n = {}
+        keep, pending = [], list(candidates)
         for L in levels:
             # the levels that divide no candidate are not needed
-            if any(M % L == 0 for M in candidates):
-                n[L] = (factors(L, p).get(h, 0) - sum(number_of_divisors(L // M) * n[M] for M in n if L % M == 0)
-                        if new[L] else 0)
-        candidates = [L for L in candidates if n[L] > 0]
+            if not any(M % L == 0 for M in candidates):
+                continue
+            n[L] = (factors(L, p).get(h, 0) - sum(number_of_divisors(L // M) * n[M] for M in n if L % M == 0)
+                    if new[L] else 0)
+            if L in candidates:
+                pending.remove(L)
+                if n[L] > 0:
+                    keep.append(L)
+            if len(keep) + len(pending) <= 1:
+                # the level of f is in keep or pending, so the other levels are excluded
+                break
+        candidates = keep + pending
     return candidates[0] if len(candidates) == 1 else None
 
 
