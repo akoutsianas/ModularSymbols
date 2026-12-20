@@ -9,8 +9,10 @@ Together with the method of Chabauty and Coleman, see
 :meth:`~modsym_gl2.differentials.HolomorphicDifferentials.chabauty`, it can prove that the
 known rational points are all rational points.
 
-The analytic ranks of the newforms that belong to `X` must be at most one, see
-:mod:`modsym_gl2.mordell_weil`.
+The rank of `J(\QQ)` must be known: the analytic ranks of the newforms that belong to
+`X` must be at most one, and the newforms of analytic rank one must have the trivial
+character, see :mod:`modsym_gl2.mordell_weil`. Otherwise an upper bound for the rank must
+be given.
 
 EXAMPLES:
 
@@ -96,7 +98,6 @@ from sage.rings.finite_rings.finite_field_constructor import GF
 from sage.rings.integer_ring import ZZ
 from sage.structure.sage_object import SageObject
 
-from .heegner import ClosedPoint
 from .mordell_weil import PrimaryPart
 from .verbose import plural
 
@@ -139,7 +140,7 @@ class MordellWeilSieve(SageObject):
         sage: S._base
         (1 : -1 : 0)
     """
-    def __init__(self, group, divisors=None, base=None):
+    def __init__(self, group, divisors=None, base=None, rank=None):
         r"""
         TESTS::
 
@@ -160,8 +161,9 @@ class MordellWeilSieve(SageObject):
         H = group._heegner()
         self._group = group
         self._mordell_weil = W
+        self._rank = rank
         if divisors is None:
-            divisors = W.subgroup()
+            divisors = W.subgroup(rank=rank)
         self._divisors = [tuple(E) for E in divisors]
         if any(sum(n * P.degree() for n, P in E) for E in self._divisors):
             raise ValueError("the degrees of the divisors must be zero")
@@ -172,9 +174,8 @@ class MordellWeilSieve(SageObject):
             base = min(H.cusps(), key=lambda P: P.degree())
             if base.degree() > 1:
                 base = next(H.points(400, base.degree() - 1), base)
-        elif not isinstance(base, ClosedPoint):
-            D = group.holomorphic_differentials()
-            base = ClosedPoint(H._curve, D._local_data(D._coordinates(base))[0], None)
+        else:
+            base = W._closed_point(base)
         self._base = base
         verbose(f"the base point is {base}", level=2)
         self._data = {}
@@ -417,7 +418,7 @@ class MordellWeilSieve(SageObject):
             sage: [ell for ell in primes(8) if S._is_saturated(ell)]
             [3, 5, 7]
         """
-        return self._mordell_weil.is_saturated(ell, self._divisors)
+        return self._mordell_weil.is_saturated(ell, self._divisors, self._rank)
 
     def candidates(self, conditions=None, N=None, primes=None):
         r"""

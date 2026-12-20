@@ -5,7 +5,9 @@ Let `G` be a subgroup of `\GL_2(\ZZ/N\ZZ)` whose determinants are all units modu
 and let `J` be the Jacobian of the modular curve `X_G`. This file computes the rank of
 the group `J(\QQ)`, and divisors on `X_G` that generate a subgroup of finite index. It
 can also prove that a prime number does not divide the index of such a subgroup. The
-analytic ranks of the newforms that belong to `X_G` must be at most one.
+rank is computed if the analytic ranks of the newforms that belong to `X_G` are at most
+one, and if the newforms of analytic rank one have the trivial character. Otherwise an
+upper bound for the rank can be given, for example from a descent.
 
 EXAMPLES:
 
@@ -57,8 +59,14 @@ Gross and Zagier [GZ1986]_ and of Kolyvagin and Logachev.
 
 *The divisors.* We use differences of Heegner points, see :mod:`modsym_gl2.heegner`. It
 follows from the theorem of Yuan, Zhang and Zhang [YZZ2013]_ that the differences of all
-Heegner points generate a subgroup of finite index. We try the Heegner points in the
-order of their degrees, until there are enough linearly independent divisors.
+Heegner points generate a subgroup of finite index, if the analytic ranks are at most
+one. We try the Heegner points in the order of their degrees, until there are enough
+linearly independent divisors. Before them, we try the differences of points that are
+given, for example rational points that were found by a search.
+
+If an upper bound `r` for the rank is given, and if we find `r` linearly independent
+divisors, then it is proved that the rank is `r`, and that the divisors generate a
+subgroup of finite index.
 
 *Linear independence.* Let `E_1, \ldots, E_n` be divisors of degree zero, and let
 `\Lambda \subset \ZZ^n` be the lattice of their relations: it contains the vectors `a`
@@ -143,7 +151,7 @@ REFERENCES:
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
-from itertools import count, islice
+from itertools import chain, count, islice
 
 from sage.arith.misc import GCD as gcd
 from sage.matrix.constructor import matrix
@@ -248,19 +256,41 @@ class MordellWeilGroup(SageObject):
             sage: [A.newform().analytic_rank() for A in G._cuspidal_symbols().decomposition()]
             [0, 1, 0, 0, 0]
         """
+        result = []
+        for A, r in self._positive_rank_parts():
+            f = A.newform()
+            if r > 1:
+                raise NotImplementedError(f"the analytic rank of the newform {f} of level {f.level()} is {r}")
+            if not f.character().is_trivial():
+                raise NotImplementedError(f"the newform {f} of level {f.level()} has analytic rank 1, and its "
+                                          "character is not trivial")
+            result.append(A)
+        verbose(f"the analytic rank of the Jacobian is {sum(A.dimension() for A in result)}")
+        return result
+
+    @cached_method
+    def _positive_rank_parts(self):
+        r"""
+        Return the simple parts of the space of cuspidal modular symbols that belong to
+        newforms of positive analytic rank, with these analytic ranks.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.mordell_weil import MordellWeilGroup
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: [(A.dimension(), r) for A, r in MordellWeilGroup(G)._positive_rank_parts()]
+            [(1, 1)]
+            sage: MordellWeilGroup(GammaG(Gamma0(11)))._positive_rank_parts()
+            []
+        """
         tm = verbose("computing the analytic ranks of the newforms")
         result = []
         for A in self._group._cuspidal_symbols().decomposition():
-            f = A.newform()
-            r = f.analytic_rank()
-            if r > 1:
-                raise NotImplementedError(f"the analytic rank of the newform {f} of level {f.level()} is {r}")
-            if r == 1:
-                if not f.character().is_trivial():
-                    raise NotImplementedError(f"the newform {f} of level {f.level()} has analytic rank 1, and its "
-                                              "character is not trivial")
-                result.append(A)
-        verbose(f"the analytic rank of the Jacobian is {sum(A.dimension() for A in result)}", tm)
+            r = A.newform().analytic_rank()
+            if r:
+                result.append((A, r))
+        verbose(f"the newforms of positive analytic rank belong to {plural(len(result), 'part')}", tm)
         return result
 
     def rank(self):
@@ -302,13 +332,18 @@ class MordellWeilGroup(SageObject):
 
         Let `f` be a newform of analytic rank one, let `K` be the field of its
         coefficients, and let `\lambda` be a maximal ideal of `K` that contains `\ell`.
-        Let `\lambda^e` be the power of `\lambda` that divides `\ell`. If `p + 1 -
-        a_p(f)` is in `\lambda^e`, then the order of `A_f(\GF{p})` is divisible by the norm
-        of `\lambda^e`. The group `A_f(\QQ)` is, up to finite groups, a module of rank one
-        over an order of `K`. If `e = 1`, then we expect that the image of `A_f(\QQ)` in
-        the `\ell`-primary part of `A_f(\GF{p})` is either zero, or that it tells us all
-        that we can learn from prime numbers `p` with this property. Therefore we need only
-        one prime number `p` for each `\lambda`.
+        Let `\lambda^e` be the power of `\lambda` that divides `\ell`. If `1 - a_p(f) +
+        \chi(p) p` is in `\lambda^e`, where `\chi` is the character of `f`, then the order
+        of `A_f(\GF{p})` is divisible by the norm of `\lambda^e`. The group `A_f(\QQ)` is,
+        up to finite groups, a module of rank one over an order of `K`. If `e = 1`, then we
+        expect that the image of `A_f(\QQ)` in the `\ell`-primary part of `A_f(\GF{p})` is
+        either zero, or that it tells us all that we can learn from prime numbers `p` with
+        this property. Therefore we need only one prime number `p` for each `\lambda`.
+
+        If the analytic rank `r` of `f` is larger, then we expect that the rank of
+        `A_f(\QQ)` is `r` over an order of `K`. Then we need `r` prime numbers `p` for each
+        `\lambda`, so we use all prime numbers that we find, and we look for `r` times as
+        many of them.
 
         The result contains a list of prime numbers `p` for each maximal ideal `\lambda`
         with `e = 1`, such that the image is nonzero for at least one of them, probably. For
@@ -356,7 +391,9 @@ class MordellWeilGroup(SageObject):
         # but this does not help us.
         split_primes = [p for p in all_primes if p % N == 1] or all_primes
         bound = gcd([jacobian_order(G, p) for p in split_primes[:5]])
-        systems = [A.eigensystem() for A in self._rank_one_parts()]
+        parts = self._positive_rank_parts()
+        systems = [A.eigensystem() for A, _ in parts]
+        ranks = [r for _, r in parts]
         # for each ell, the maximal ideals lambda; we describe them by the number of the
         # newform, the ideal, the exponent e, the length of the list of prime numbers that
         # we want to find, and this list
@@ -370,19 +407,32 @@ class MordellWeilGroup(SageObject):
                         # the probability that the image of J(QQ) is zero is about 1/q
                         q = ell if K is QQ else I.norm()
                         length = next(r for r in count(1) if q**r >= 50)
-                        ideals[ell].append((i, I, e, length, []))
+                        ideals[ell].append((i, I, e, ranks[i] * length, []))
 
         def prime_numbers(L):
             result = []
-            for _, _, e, _, primes in L:
-                result += [primes] if e == 1 else [[p] for p in primes]
+            for i, _, e, _, primes in L:
+                result += [primes] if e == 1 and ranks[i] == 1 else [[p] for p in primes]
             return result
+
+        # the values of the characters of the newforms, as eigenvalues of the diamond
+        # operators; they depend only on p modulo N
+        trivial = [A.newform().character().is_trivial() for A, _ in parts]
+        characters = [{} for _ in systems]
+
+        def character(i, p):
+            if trivial[i]:
+                return 1
+            if p % N not in characters[i]:
+                characters[i][p % N] = systems[i].diamond_eigenvalue(p)
+            return characters[i][p % N]
 
         # the prime numbers ell whose lists are complete
         complete = []
         first = True
         for p in all_primes:
-            values = [p + 1 - E.eigenvalue(p) for E in systems]
+            # the order of A_f(GF(p)) is the norm of these numbers
+            values = [1 - E.eigenvalue(p) + character(i, p) * p for i, E in enumerate(systems)]
             order = prod(ZZ(a.norm())**E.multiplicity() for a, E in zip(values, systems))
             for ell, L in list(ideals.items()):
                 if 1 < ell**order.valuation(ell) <= MAX_ORDER:
@@ -558,7 +608,7 @@ class MordellWeilGroup(SageObject):
     # divisors
     ###########################################################################
 
-    def subgroup(self, bound=400, max_degree=None):
+    def subgroup(self, bound=400, max_degree=None, points=None, rank=None):
         r"""
         Return divisors that generate a subgroup of finite index.
 
@@ -579,13 +629,21 @@ class MordellWeilGroup(SageObject):
             Traceback (most recent call last):
             ...
             RuntimeError: there are only 0 linearly independent divisors instead of 1; try a larger bound for the discriminants
+            sage: MordellWeilGroup(Gamma_sp_plus(11)).subgroup(rank=-1)
+            Traceback (most recent call last):
+            ...
+            ValueError: the rank must not be negative
         """
-        rank = self.rank()
+        if rank is None:
+            rank = self.rank()
+        elif rank < 0:
+            raise ValueError("the rank must not be negative")
+        rank = ZZ(rank)
         if rank == 0:
             return []
         tm = verbose(f"looking for {rank} linearly independent divisors" if rank > 1 else
                      "looking for a divisor of infinite order")
-        divisors = lazy_list(self._divisors(bound, max_degree))
+        divisors = lazy_list(self._divisors(bound, max_degree, points))
         if not list(islice(self._prime_numbers(), 1)):
             raise NotImplementedError("there is no suitable prime number to prove linear independence")
         # For each prime number ell, we choose divisors that are linearly independent. We
@@ -605,20 +663,23 @@ class MordellWeilGroup(SageObject):
                                     "found a divisor of infinite order", tm)
                             return results[k]
                 tested[k] = n + 1
+        hint = "more points or " if points else ""
         raise RuntimeError(f"there are only {max(len(result) for result in results)} linearly independent divisors "
-                           f"instead of {rank}; try a larger bound for the discriminants")
+                           f"instead of {rank}; try {hint}a larger bound for the discriminants")
 
-    def _divisors(self, bound, max_degree=None):
+    def _divisors(self, bound, max_degree=None, points=None):
         r"""
-        Iterate over divisors of degree zero that consist of Heegner points and cusps.
+        Iterate over divisors of degree zero that consist of given points, Heegner points
+        and cusps.
 
-        All divisors are linear combinations of a Heegner point and of a fixed closed
-        point. This closed point has the smallest possible degree, and it consists of
-        Heegner points or of cusps.
+        All divisors are linear combinations of a closed point and of a fixed closed point
+        `Q`. If points are given, then their divisors come first, and `Q` is the first
+        given point of smallest degree. Otherwise `Q` has the smallest possible degree, and
+        it consists of Heegner points or of cusps.
 
         INPUT:
 
-        - ``bound``, ``max_degree`` -- see the method :meth:`subgroup`
+        - ``bound``, ``max_degree``, ``points`` -- see the method :meth:`subgroup`
 
         EXAMPLES::
 
@@ -630,20 +691,84 @@ class MordellWeilGroup(SageObject):
              {(-1/2*a + 2 : 9/2*a - 16 : 1) | a^2 - a - 8 = 0} - 2*(1 : -1 : 0)]
             sage: list(MordellWeilGroup(Gamma_ns_plus(13))._divisors(20, 1))
             [(0 : 1 : 0) - (1 : 1 : 0), (0 : 1 : 1) - (1 : 1 : 0), (0 : 0 : 1) - (1 : 1 : 0)]
+
+        The given points come first, and the Heegner points that are not given follow::
+
+            sage: list(MordellWeilGroup(Gamma_ns_plus(13))._divisors(8, 1, [[2/3, 1, 1], [0, 1, 0]]))
+            [(0 : 1 : 0) - (2/3 : 1 : 1), (1 : 1 : 0) - (2/3 : 1 : 1)]
+            sage: list(MordellWeilGroup(Gamma_ns_plus(13))._divisors(0, None, [[2/3, 1, 1], [0, 1, 0]]))
+            [(0 : 1 : 0) - (2/3 : 1 : 1)]
         """
-        Q = self._group._heegner().cusps()[0]
-        for n, P in enumerate(self._group._heegner().points(bound, max_degree)):
-            if n == 0 and P.degree() < Q.degree():
+        H = self._group._heegner()
+        heegner = H.points(bound, max_degree) if bound else iter(())
+        if points:
+            points = [self._closed_point(P) for P in points]
+            Q = min(points, key=lambda P: P.degree())
+            others = chain((P for P in points if P != Q), (P for P in heegner if P not in points))
+        else:
+            Q = H.cusps()[0]
+            others = heegner
+        for n, P in enumerate(others):
+            if not points and n == 0 and P.degree() < Q.degree():
                 Q = P
                 continue
             g = gcd(P.degree(), Q.degree())
             yield FormalSum([(Q.degree() // g, P), (-P.degree() // g, Q)])
 
+    def _closed_point(self, P):
+        r"""
+        Return a point of the model of the modular curve as a closed point.
+
+        INPUT:
+
+        - ``P`` -- a closed point, a point of the model over a number field, or the list of
+          its coordinates, see
+          :meth:`~modsym_gl2.group.GammaG_class.mordell_weil_subgroup`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.mordell_weil import MordellWeilGroup
+            sage: G = Gamma_ns_plus(13)
+            sage: J = MordellWeilGroup(G)
+            sage: P = J._closed_point([2, 3, 3]); P, P.degree(), P.discriminant()
+            ((2/3 : 1 : 1), 1, None)
+            sage: J._closed_point(G.rational_points(1)[0])
+            (-1 : 1 : 0)
+            sage: K.<s> = QuadraticField(5)
+            sage: P = J._closed_point([-(1 + s)/2, -(1 + s)/2, 1]); P
+            {(a - 1 : a - 1 : 1) | a^2 - a - 1 = 0}
+            sage: P == G.heegner_points(-20)[0]
+            True
+
+        TESTS::
+
+            sage: J._closed_point([1, 2, 3])
+            Traceback (most recent call last):
+            ...
+            ValueError: the point is not on the model of the modular curve
+            sage: P, = Gamma_sp_plus(11).heegner_points(-7)
+            sage: J._closed_point(P)
+            Traceback (most recent call last):
+            ...
+            ValueError: the point is not on the model of the modular curve
+        """
+        from .heegner import ClosedPoint
+        from .maps import _generated_field
+        curve = self._group._heegner()._curve
+        if isinstance(P, ClosedPoint):
+            if P.curve() != curve:
+                raise ValueError("the point is not on the model of the modular curve")
+            return P
+        D = self._group.holomorphic_differentials()
+        K, coordinates = _generated_field(D._local_data(D._coordinates(P))[0])
+        return ClosedPoint(curve, coordinates, None, K)
+
     ###########################################################################
     # saturation
     ###########################################################################
 
-    def is_saturated(self, ell, divisors=None):
+    def is_saturated(self, ell, divisors=None, rank=None):
         r"""
         Return whether it is proved that a prime number `\ell` does not divide the index
         of a subgroup of `J(\QQ)`.
@@ -691,9 +816,9 @@ class MordellWeilGroup(SageObject):
         ell = ZZ(ell)
         if not ell.is_prime():
             raise ValueError(f"{ell} is not a prime number")
-        rank = self.rank()
+        rank = self.rank() if rank is None else ZZ(rank)
         if divisors is None:
-            divisors = self.subgroup()
+            divisors = self.subgroup(rank=rank)
         divisors = [tuple(E) for E in divisors]
         if any(sum(n * P.degree() for n, P in E) for E in divisors):
             raise ValueError("the degrees of the divisors must be zero")

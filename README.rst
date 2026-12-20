@@ -212,10 +212,14 @@ There is one simple part, and it belongs to a newform of level 169::
     sage: f.level()
     169
 
-The analytic rank of a newform is computed numerically::
+The analytic rank of a newform is computed numerically. The label of the newform in the
+`LMFDB <https://www.lmfdb.org>`_ is found from the traces of its coefficients, without
+access to the internet::
 
     sage: f.analytic_rank()
     1
+    sage: f.lmfdb_label()
+    '169.2.a.b'
 
 A space of modular symbols has a sign 0, 1 or -1, a weight k ≥ 2, and a base field. The
 sign can be 1 or -1 only if G has an element of determinant -1::
@@ -691,12 +695,16 @@ point, whose field is the real subfield of ℚ(ζ₁₃)::
 Jacobians
 ---------
 
-Let J be the Jacobian of X_G. If the analytic ranks of the newforms that belong to X_G are
-zero or one, then the rank of J(ℚ) is known, and Heegner points generate a subgroup of
-finite index. This is the modular curve X_{D₁₀}(11) of `arXiv:2501.17602
-<https://arxiv.org/abs/2501.17602>`_, its genus is six. Its cusp forms belong to four
-newforms of level 121, and to the newform of level 11, which occurs twice. One of them has
-analytic rank one::
+Let J be the Jacobian of X_G. It is isogenous to a product of abelian varieties A_f^m,
+one for each Galois orbit of newforms f that belong to X_G, where m is the multiplicity
+of f. The dimension of A_f is the degree of the field K_f of the coefficients of f, and the
+analytic rank of J is the sum of the numbers m·[K_f:ℚ]·r_f, where r_f is the analytic
+rank of f. If the analytic ranks of the newforms are zero or one, and if the newforms of
+analytic rank one have the trivial character, then the rank of J(ℚ) is known, and Heegner
+points generate a subgroup of finite index. This is the modular curve X_{D₁₀}(11) of
+`arXiv:2501.17602 <https://arxiv.org/abs/2501.17602>`_, its genus is six. Its cusp forms
+belong to four newforms of level 121, and to the newform of level 11, which occurs twice.
+One of them has analytic rank one::
 
     sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
     sage: S = ModularSymbols(G, 2, sign=1).cuspidal_submodule()
@@ -708,6 +716,28 @@ analytic rank one::
     1 121 0 q + q^2 + 2*q^3 - q^4 + q^5 + O(q^6)
     1 121 0 q + 2*q^2 - q^3 + 2*q^4 + q^5 + O(q^6)
     2 11 0 q - 2*q^2 - q^3 + 2*q^4 + q^5 + O(q^6)
+
+The method ``jacobian_decomposition`` gives this information as a table, with one line
+for each factor A_f^m, and with the labels of the newforms in the LMFDB. The option
+``labels=False`` leaves out the labels; computing them can take a minute if the
+characters of the newforms have large orders, because the newforms of the LMFDB with the
+same character are computed::
+
+    sage: J = G.jacobian_decomposition(); J
+    Decomposition of the Jacobian up to isogeny:
+      newform    level  character  dimension  multiplicity  analytic rank
+      11.2.a.a      11  trivial            1             2              0
+      121.2.a.a    121  trivial            1             1              0
+      121.2.a.b    121  trivial            1             1              1
+      121.2.a.c    121  trivial            1             1              0
+      121.2.a.d    121  trivial            1             1              0
+    sage: J.dimension(), J.analytic_rank()
+    (6, 1)
+    sage: J[2].newform(), J[2].modular_symbols().dimension()
+    (q - q^3 - 2*q^4 - 3*q^5 + O(q^6), 1)
+
+The rank of J(ℚ) and a subgroup of finite index::
+
     sage: G.mordell_weil_rank()
     1
     sage: G.mordell_weil_subgroup()
@@ -803,6 +833,29 @@ Weierstrass points fixes one of them or a partition of them into two sets of thr
 points. But P - ιP is not divisible by 2 in J(ℚ) if there is no theta characteristic over
 ℚ. This is the case for C, which is isomorphic to X_sp⁺(11), see the documentation of
 ``is_mordell_weil_saturated``.
+
+Points that were found by a search can be used instead of Heegner points, with the option
+``points``. The first point of smallest degree is the base point Q, and the divisors are
+(d_Q·P - d_P·Q)/g, where d_P is the degree of P and g is the greatest common divisor of
+d_P and d_Q. The Heegner points are tried after them, unless ``bound=0``. The modular curve X_ns⁺(13) has seven rational points, and the rank of
+the Jacobian is three::
+
+    sage: G13 = Gamma_ns_plus(13)
+    sage: points = G13.rational_points(10); points
+    [(-1 : 1 : 0), (0 : 0 : 1), (0 : 1 : 0), (0 : 1 : 1), (2/3 : 1 : 1), (1 : 0 : 0), (1 : 1 : 0)]
+    sage: L = G13.mordell_weil_subgroup(points=points, bound=0); L
+    [(0 : 0 : 1) - (-1 : 1 : 0), (0 : 1 : 0) - (-1 : 1 : 0), (0 : 1 : 1) - (-1 : 1 : 0)]
+    sage: G13.is_mordell_weil_saturated(3, L)
+    True
+
+The rank of J(ℚ) is computed only if the analytic ranks are at most one, and if the
+newforms of analytic rank one have the trivial character. Otherwise an upper bound for the
+rank, for example from a descent, can be given with the option ``rank`` of
+``mordell_weil_subgroup`` and ``is_mordell_weil_saturated``. If there are as many linearly
+independent divisors as this bound, then the rank is equal to it::
+
+    sage: G13.mordell_weil_subgroup(points=points, bound=0, rank=3) == L
+    True
 
 
 Jacobians modulo prime numbers
@@ -1561,11 +1614,13 @@ What you should know
   one.
 
 - For the map to the j-line, for Heegner points and for J(ℚ), the genus must be at least
-  two. The newforms of analytic rank one must have the trivial character. The method
-  ``mordell_weil_subgroup`` tries the Heegner points whose discriminants are at least -400.
-  If they are not sufficient, then it raises an error, and you can use the option ``bound``
-  to try more of them. If it returns a result, then it is proved that the divisors are
-  linearly independent.
+  two. For the rank of J(ℚ), the newforms must have analytic rank at most one, and those of
+  analytic rank one must have the trivial character; otherwise an upper bound for the rank
+  must be given. The method ``mordell_weil_subgroup`` tries the given points and the
+  Heegner points whose discriminants are at least -400. If they are not sufficient, then
+  it raises an error, and you can use the options ``points`` and ``bound`` to try more
+  points. If it returns a result, then it is proved that the divisors are linearly
+  independent.
 
 - The method ``is_mordell_weil_saturated`` can only prove that a prime number does not
   divide the index. The result ``False`` can take a minute for curves of genus six, because
@@ -1658,7 +1713,8 @@ Files
     spaces of modular symbols
 
 ``eigensystem.py``, ``newform.py``
-    systems of Hecke eigenvalues, and their newforms
+    systems of Hecke eigenvalues, their newforms, and the labels of the newforms in the
+    LMFDB
 
 ``double_coset.py``
     double cosets and degeneracy maps
@@ -1682,6 +1738,9 @@ Files
 
 ``heegner.py``
     Heegner points
+
+``jacobian_decomposition.py``
+    the decomposition of the Jacobian of a modular curve up to isogeny
 
 ``jacobian.py``, ``mordell_weil.py``
     Jacobians of modular curves, modulo prime numbers and over ℚ; the rank of J(ℚ),

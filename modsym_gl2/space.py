@@ -32,6 +32,7 @@ EXAMPLES::
 from itertools import islice
 
 from sage.categories.objects import Objects
+from sage.misc.cachefunc import cached_method
 from sage.misc.verbose import verbose
 from sage.modular.hecke.hecke_operator import HeckeOperator
 from sage.modular.modsym.space import ModularSymbolsSpace
@@ -996,6 +997,7 @@ class ModularSymbolsSpace_gammaG(ModularSymbolsSpace):
         X = DirichletGroup(self.level(), E.field(names))
         return X([E.diamond_eigenvalue(d, names) for d in X.unit_gens()])
 
+    @cached_method
     def newform(self, names='a', proof=True):
         r"""
         Return the newform that has the same Hecke eigenvalues as this space.

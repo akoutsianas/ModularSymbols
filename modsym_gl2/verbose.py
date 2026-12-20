@@ -39,7 +39,7 @@ out here::
     sage: G = Gamma_sp_plus(11)
     sage: set_verbose(1, files='modsym_gl2')
     sage: G.is_mordell_weil_saturated(3)
-    verbose 1 (...: mordell_weil.py, _rank_one_parts) computing the analytic ranks of the newforms
+    verbose 1 (...: mordell_weil.py, _positive_rank_parts) computing the analytic ranks of the newforms
     ...
     verbose 1 (...: mordell_weil.py, subgroup) found a divisor of infinite order (time = ...)
     verbose 1 (...: mordell_weil.py, is_saturated) proving that 3 does not divide the index of the subgroup

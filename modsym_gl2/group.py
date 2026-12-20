@@ -2461,6 +2461,75 @@ class GammaG_class(CongruenceSubgroupBase):
         """
         return self._heegner().closed_points(D, max_degree)
 
+    @cached_method
+    def jacobian_decomposition(self, labels=True, proof=True):
+        r"""
+        Return the decomposition of the Jacobian of `X_G` up to isogeny.
+
+        The Jacobian is isogenous over `\QQ` to a product of powers `A_f^{m_f}` of the
+        abelian varieties of newforms `f` of weight `2`. For each Galois orbit of these
+        newforms, the result gives the label of `f` in the LMFDB, the level and the
+        character of `f`, the dimension of `A_f`, the multiplicity `m_f` and the
+        analytic rank of `f`. See :mod:`modsym_gl2.jacobian_decomposition`.
+
+        The determinants of `G` must be all units.
+
+        INPUT:
+
+        - ``labels`` -- boolean (default: ``True``); whether to compute the labels of
+          the newforms in the LMFDB; this needs all newforms of the same level and
+          character, which takes time for large levels
+
+        - ``proof`` -- boolean (default: ``True``); if it is ``False``, then the newforms
+          are found from a few Hecke eigenvalues, see
+          :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`
+
+        OUTPUT: a :class:`~modsym_gl2.jacobian_decomposition.JacobianDecomposition`;
+        it is a sequence of factors, in the order of the labels
+
+        EXAMPLES:
+
+        The modular curve 11.132.6.b.1 in the LMFDB::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: J = G.jacobian_decomposition(); J
+            Decomposition of the Jacobian up to isogeny:
+              newform    level  character  dimension  multiplicity  analytic rank
+              11.2.a.a      11  trivial            1             2              0
+              121.2.a.a    121  trivial            1             1              0
+              121.2.a.b    121  trivial            1             1              1
+              121.2.a.c    121  trivial            1             1              0
+              121.2.a.d    121  trivial            1             1              0
+            sage: J.analytic_rank()
+            1
+            sage: [A.newform() for A in J if A.analytic_rank()]
+            [q - q^3 - 2*q^4 - 3*q^5 + O(q^6)]
+
+        The modular curve `X_{\mathrm{ns}}^+(17)` of genus six. The analytic rank of its
+        Jacobian is six::
+
+            sage: J = Gamma_ns_plus(17).jacobian_decomposition(); J
+            Decomposition of the Jacobian up to isogeny:
+              newform    level  character  dimension  multiplicity  analytic rank
+              289.2.a.a    289  trivial            1             1              1
+              289.2.a.b    289  trivial            2             1              1
+              289.2.a.d    289  trivial            3             1              1
+            sage: J.analytic_rank()
+            6
+
+        TESTS::
+
+            sage: GammaG(7, [[-1, 0, 0, -1]]).jacobian_decomposition()
+            Traceback (most recent call last):
+            ...
+            ValueError: the determinants of G must be all units modulo the level
+        """
+        if not self.has_surjective_determinant():
+            raise ValueError("the determinants of G must be all units modulo the level")
+        from .jacobian_decomposition import JacobianDecomposition
+        return JacobianDecomposition(self, labels=labels, proof=proof)
+
     def mordell_weil_rank(self):
         r"""
         Return the rank of `J(\QQ)`, where `J` is the Jacobian of the modular curve
@@ -2495,28 +2564,44 @@ class GammaG_class(CongruenceSubgroupBase):
         """
         return self._mordell_weil().rank()
 
-    def mordell_weil_subgroup(self, bound=400, max_degree=None):
+    def mordell_weil_subgroup(self, bound=400, max_degree=None, points=None, rank=None):
         r"""
         Return divisors that generate a subgroup of finite index of `J(\QQ)`, where
         `J` is the Jacobian of the modular curve `X_G`.
 
-        The divisors have degree zero. They are linear combinations of Heegner points
-        and cusps. The conditions of the method :meth:`mordell_weil_rank` must be
-        satisfied, and the genus must be at least two.
+        The divisors have degree zero. They are linear combinations of given points, of
+        Heegner points and of cusps. The genus must be at least two, and the conditions
+        of the method :meth:`mordell_weil_rank` must be satisfied, unless ``rank`` is
+        given.
 
         INPUT:
 
         - ``bound`` -- integer (default: `400`); the maximal absolute value of the
-          discriminants of the Heegner points
+          discriminants of the Heegner points; if it is `0`, then only the given points
+          are used
 
-        - ``max_degree`` -- integer; the maximal degree of the closed points (default:
+        - ``max_degree`` -- integer; the maximal degree of the Heegner points (default:
           no bound)
+
+        - ``points`` -- list (default: empty); points of the model of `X_G` that is
+          returned by :meth:`rational_points`, for example rational points that were
+          found by this method. The points can be closed points, points of the model
+          over number fields, or lists of coordinates. Let `Q` be the first given point
+          of smallest degree `d_Q`. Then the divisors `(d_Q P - d_P Q)/g`, where `P` is
+          another given point of degree `d_P` and `g = \gcd(d_P, d_Q)`, are tried before
+          the Heegner points.
+
+        - ``rank`` -- integer (default: the rank of `J(\QQ)`, see
+          :meth:`mordell_weil_rank`); an upper bound for the rank of `J(\QQ)`, for
+          example from a descent, if the rank cannot be computed by
+          :meth:`mordell_weil_rank`
 
         OUTPUT: a list of formal sums of closed points, see :meth:`heegner_points`. It
         is proved that their classes in `J(\QQ)` are linearly independent. Their number
-        is the rank of `J(\QQ)`.
+        is the rank of `J(\QQ)`, or ``rank``; if ``rank`` is an upper bound for the
+        rank, then it is the rank.
 
-        An error is raised if there are not enough Heegner points. See
+        An error is raised if there are not enough Heegner points and given points. See
         :mod:`modsym_gl2.mordell_weil`.
 
         EXAMPLES:
@@ -2556,6 +2641,30 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: GammaG(Gamma0(23)).mordell_weil_subgroup()
             []
 
+        Rational points that were found by a search can be used instead of Heegner
+        points; the first point of the list is the base point::
+
+            sage: G = Gamma_ns_plus(13)
+            sage: points = G.rational_points(10); points
+            [(-1 : 1 : 0), (0 : 0 : 1), (0 : 1 : 0), (0 : 1 : 1), (2/3 : 1 : 1), (1 : 0 : 0), (1 : 1 : 0)]
+            sage: L = G.mordell_weil_subgroup(points=points, bound=0); L
+            [(0 : 0 : 1) - (-1 : 1 : 0), (0 : 1 : 0) - (-1 : 1 : 0), (0 : 1 : 1) - (-1 : 1 : 0)]
+            sage: G.is_mordell_weil_saturated(3, L)
+            True
+
+        If the analytic rank of a newform is at least two, or if a newform of analytic
+        rank one has a nontrivial character, then an upper bound for the rank must be
+        given. If there are as many linearly independent divisors, then it is proved that
+        the rank is equal to this bound. Here the rank of `J(\QQ)` is known to be three::
+
+            sage: G.mordell_weil_subgroup(points=points, bound=0, rank=3) == L
+            True
+            sage: G.mordell_weil_subgroup(points=points[:3], bound=0, rank=3)
+            Traceback (most recent call last):
+            ...
+            RuntimeError: there are only 2 linearly independent divisors instead of 3; try more points
+            or a larger bound for the discriminants
+
         TESTS::
 
             sage: Gamma_ns_plus(11).mordell_weil_subgroup()
@@ -2563,7 +2672,7 @@ class GammaG_class(CongruenceSubgroupBase):
             ...
             ValueError: the genus of the modular curve must be at least 2, it is 1
         """
-        return self._mordell_weil().subgroup(bound, max_degree)
+        return self._mordell_weil().subgroup(bound, max_degree, points, rank)
 
     @cached_method
     def _torsion(self):
@@ -2669,7 +2778,7 @@ class GammaG_class(CongruenceSubgroupBase):
         """
         return self._torsion().gens()
 
-    def is_mordell_weil_saturated(self, ell, divisors=None):
+    def is_mordell_weil_saturated(self, ell, divisors=None, rank=None):
         r"""
         Return whether it is proved that a prime number `\ell` does not divide the index
         of a subgroup of `J(\QQ)`, where `J` is the Jacobian of the modular curve `X_G`.
@@ -2687,9 +2796,9 @@ class GammaG_class(CongruenceSubgroupBase):
         the result is ``False``. It is known if it is proved that it is generated by
         cuspidal divisors, as in :meth:`mordell_weil_torsion`. For example, if `\ell`
         does not divide the multiple of the order of the torsion subgroup that is
-        computed there, then there is no element of order `\ell`. The conditions of the
-        method :meth:`mordell_weil_rank` must be satisfied, and the genus must be at
-        least two. See :mod:`modsym_gl2.mordell_weil`.
+        computed there, then there is no element of order `\ell`. The genus must be at
+        least two, and the conditions of the method :meth:`mordell_weil_rank` must be
+        satisfied, unless ``rank`` is given. See :mod:`modsym_gl2.mordell_weil`.
 
         INPUT:
 
@@ -2699,6 +2808,10 @@ class GammaG_class(CongruenceSubgroupBase):
           :meth:`mordell_weil_subgroup`); each divisor is a formal sum of closed points,
           or a list of pairs `(n, P)`, where `n` is an integer and `P` is a closed point,
           see :meth:`heegner_points`. There may be more divisors than the rank.
+
+        - ``rank`` -- integer (default: the rank of `J(\QQ)`, see
+          :meth:`mordell_weil_rank`); an upper bound for the rank of `J(\QQ)`, see
+          :meth:`mordell_weil_subgroup`
 
         EXAMPLES:
 
@@ -2751,9 +2864,9 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: G.is_mordell_weil_saturated(2, [[(1, P), (-1, Q)]])
             False
         """
-        return self._mordell_weil().is_saturated(ell, divisors)
+        return self._mordell_weil().is_saturated(ell, divisors, rank)
 
-    def mordell_weil_sieve(self, conditions=None, N=None, primes=None, divisors=None, base=None):
+    def mordell_weil_sieve(self, conditions=None, N=None, primes=None, divisors=None, base=None, rank=None):
         r"""
         Return the possible images of the rational points of the modular curve `X_G` in
         `J(\QQ)/MJ(\QQ)`, where `J` is the Jacobian, by the Mordell-Weil sieve.
@@ -2788,9 +2901,12 @@ class GammaG_class(CongruenceSubgroupBase):
         - ``divisors`` -- (optional) a list of divisors of degree zero; the default is the
           result of :meth:`mordell_weil_subgroup`
 
-        - ``base`` -- (optional) the closed point `D_0`, or the coordinates of a rational
-          point; the default is a closed point of the smallest degree that consists of cusps
-          or of Heegner points
+        - ``base`` -- (optional) the closed point `D_0`, given as in the option ``points``
+          of :meth:`mordell_weil_subgroup`; the default is a closed point of the smallest
+          degree that consists of cusps or of Heegner points
+
+        - ``rank`` -- (optional) an upper bound for the rank of `J(\QQ)`, if it cannot be
+          computed by :meth:`mordell_weil_rank`, see :meth:`mordell_weil_subgroup`
 
         OUTPUT: a pair ``(M, candidates)``. `M` is `N`, or a divisor of `N` if there are
         no candidates modulo `M`. ``candidates`` is a list of tuples `(a_1, \ldots, a_r,
@@ -2816,6 +2932,16 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: M, candidates = G.mordell_weil_sieve(); M, len(candidates)
             (1575, 60)
 
+        The divisors can be differences of known rational points, see
+        :meth:`mordell_weil_subgroup`, and the base point can be one of them. The option
+        ``rank`` is needed if the rank of `J(\QQ)` cannot be computed::
+
+            sage: points = G.hyperelliptic_model().rational_points(bound=10)
+            sage: L = G.mordell_weil_subgroup(points=points, bound=0); L
+            [(1 : -1 : 0) - (1 : 0 : 0)]
+            sage: G.mordell_weil_sieve({5: [(4, 1, 1), (4, 4, 1)]}, N=15, divisors=L, base=points[0], rank=1)
+            (15, [])
+
         The curve `X_{D_{10}}(11)` has no rational points::
 
             sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
@@ -2827,11 +2953,11 @@ class GammaG_class(CongruenceSubgroupBase):
             sage: Gamma_sp_plus(11).mordell_weil_sieve({5: [(4, 1, 1)]}, N=3, primes=[7])
             (3, [(1, 0)])
         """
-        if divisors is None and base is None:
+        if divisors is None and base is None and rank is None:
             S = self._mordell_weil_sieve()
         else:
             from .sieve import MordellWeilSieve
-            S = MordellWeilSieve(self, divisors, base)
+            S = MordellWeilSieve(self, divisors, base, rank)
         return S.candidates(conditions, N, primes)
 
     @cached_method

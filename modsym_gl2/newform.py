@@ -44,6 +44,14 @@ P_p(\theta)` for all prime numbers `p` up to a Sturm bound, which is the number
 returned by :meth:`~modsym_gl2.group.GammaG_class.hecke_bound`. To test this, we
 only need one row of the matrix of each operator `T_p`.
 
+The newforms of all parts of a space are found in the same spaces of modular
+symbols, so we compute each of these spaces only once, see :class:`_LevelData`.
+If the character is trivial and `\theta` has degree at least `3`, then the
+newform belongs to the summand of the decomposition under `T_p`, for the smallest
+prime number `p` that does not divide `N`, where the minimal polynomial of `a_p`
+is zero. We compute this decomposition also only once, and the kernel of the
+minimal polynomial of `\theta` only on the summand.
+
 If only the level of `f` is needed, it can be found faster from characteristic
 polynomials of Hecke operators, see
 :meth:`~modsym_gl2.group.GammaG_class.dimension_cusp_forms_by_level`.
@@ -55,11 +63,15 @@ polynomials of Hecke operators, see
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
-from sage.arith.misc import number_of_divisors, primes_first_n
+from itertools import product
+from math import gcd
+from weakref import WeakKeyDictionary
+
+from sage.arith.misc import euler_phi, moebius, number_of_divisors, primes_first_n
 from sage.libs.pari import pari
 from sage.matrix.constructor import matrix
 from sage.matrix.special import block_matrix
-from sage.misc.cachefunc import cached_method
+from sage.misc.cachefunc import cached_function, cached_method
 from sage.misc.verbose import verbose
 from sage.modular.arithgroup.congroup_gamma0 import Gamma0_constructor as Gamma0
 from sage.modular.dims import dimension_cusp_forms, dimension_new_cusp_forms
@@ -80,6 +92,10 @@ from .verbose import quiet
 # The precision in bits for the values of L-functions.
 PRECISION = 128
 
+# For each ambient space of modular symbols for a group Gamma_G, the data at the levels
+# where its newforms are searched, see _level_data.
+_LEVEL_DATA = WeakKeyDictionary()
+
 
 class Newform_gammaG(Newform):
     r"""
@@ -87,7 +103,8 @@ class Newform_gammaG(Newform):
 
     This class should not be used directly, use
     :meth:`~modsym_gl2.space.ModularSymbolsSpace_gammaG.newform`. It has all methods
-    of the newforms of Sage, and in addition the method :meth:`analytic_rank`.
+    of the newforms of Sage, and in addition the methods :meth:`analytic_rank` and
+    :meth:`lmfdb_label`.
 
     EXAMPLES::
 
@@ -148,6 +165,25 @@ class Newform_gammaG(Newform):
             [1, 1, 1]
         """
         return analytic_rank(self, embedding)
+
+    @cached_method
+    def lmfdb_label(self):
+        r"""
+        Return the label of the Galois orbit of this newform in the LMFDB.
+
+        See :func:`lmfdb_label`.
+
+        EXAMPLES:
+
+        The modular curve 11.132.6.b.1 in the LMFDB has the newforms 11.2.a.a and
+        121.2.a.a--d::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: [A.newform().lmfdb_label() for A in G._cuspidal_symbols().decomposition()]
+            ['121.2.a.a', '121.2.a.b', '121.2.a.c', '121.2.a.d', '11.2.a.a']
+        """
+        return lmfdb_label(self)
 
 
 def analytic_rank(f, embedding=0):
@@ -236,6 +272,194 @@ def analytic_rank(f, embedding=0):
             return result
         verbose(f"the functional equation is not satisfied with {precision} bits of precision", level=2)
     raise ValueError("the functional equation is not satisfied")
+
+
+def lmfdb_label(f):
+    r"""
+    Return the label of the Galois orbit of a newform in the LMFDB.
+
+    The label is `N.k.c.x`, where `N` is the level of the newform `f`, `k` is the
+    weight, `c` gives the Galois orbit of the character `\chi` of `f` among the
+    Galois orbits of Dirichlet characters modulo `N`, and `x` gives the Galois orbit
+    of `f` among the Galois orbits of newforms of level `N`, weight `k` and with a
+    character in the Galois orbit of `\chi`. The letters `a, b, \ldots, z, ba, bb,
+    \ldots` give the positions in the orders of the LMFDB:
+
+    - the Galois orbits of characters are ordered by the order of the characters, and
+      then lexicographically by the traces of the values at `1, 2, \ldots, N`;
+
+    - the Galois orbits of newforms are ordered lexicographically by their trace
+      forms `\sum_n \mathrm{Tr}(a_n) q^n`, where the first coefficient
+      `\mathrm{Tr}(a_1)` is the dimension of the orbit.
+
+    We compute all Galois orbits of newforms of level `N`, weight `k` and with a
+    character in the orbit of `\chi`, and compare their trace forms up to a bound
+    where they are all different, so the order is exact. These rules give the labels
+    of all newforms in the file ``tests/lmfdb.json``, and the labels of the Galois
+    orbits of characters modulo `12` and `15` in the LMFDB.
+
+    INPUT:
+
+    - ``f`` -- newform
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import lmfdb_label
+        sage: [lmfdb_label(f) for f in Newforms(37, 2, names='a')]
+        ['37.2.a.a', '37.2.a.b']
+        sage: [lmfdb_label(f) for f in Newforms(DirichletGroup(13).0^2, 2, names='a')]
+        ['13.2.e.a']
+
+    The characters of order two modulo `12` have the conductors `12, 3, 4`, in the
+    order of the LMFDB. The newform of level `12` and weight `3` with complex
+    multiplication by `\QQ(\sqrt{-3})` has a character of conductor `3`::
+
+        sage: chi = DirichletGroup(12).gens()[1]; chi.conductor()
+        3
+        sage: [lmfdb_label(f) for f in Newforms(chi, 3, names='a')]
+        ['12.3.c.a']
+
+    TESTS::
+
+        sage: from modsym_gl2.newform import _letters
+        sage: [_letters(n) for n in (1, 2, 26, 27, 52, 53, 677)]
+        ['a', 'b', 'z', 'ba', 'bz', 'ca', 'baa']
+    """
+    N, k = f.level(), f.weight()
+    c = [key for key, _ in _character_orbits(N)].index(_character_key(f.character())) + 1
+    B, forms = _newform_orbits(N, k, c)
+    # f is the orbit with the same mean values of the coefficients
+    K = f.base_ring()
+    d = 1 if K is QQ else K.absolute_degree()
+    mean = tuple(_absolute_trace(a) / d for a in f.coefficients(range(1, B + 1)))
+    x = next(i for i, form in enumerate(forms, 1) if tuple(a / form[0] for a in form) == mean)
+    return f"{N}.{k}.{_letters(c)}.{_letters(x)}"
+
+
+def _letters(n):
+    r"""
+    Return the letters for the position `n` in the labels of the LMFDB.
+
+    These are the digits of `n - 1` in base `26`, with the digits `a, b, \ldots, z`.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _letters
+        sage: _letters(1), _letters(28)
+        ('a', 'bb')
+    """
+    letters, n = '', n - 1
+    while True:
+        letters, n = chr(ord('a') + n % 26) + letters, n // 26
+        if not n:
+            return letters
+
+
+def _character_key(chi):
+    r"""
+    Return the order of a Dirichlet character and the traces of its values.
+
+    The traces are those from the field `\QQ(\chi)` to `\QQ` of the values
+    `\chi(1), \ldots, \chi(N)`, where `N` is the modulus.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _character_key
+        sage: _character_key(DirichletGroup(5).0)
+        (4, (2, 0, 0, -2, 0))
+        sage: _character_key(DirichletGroup(5, QQ).0)
+        (2, (1, -1, -1, 1, 0))
+    """
+    # The values on the generators g_i of the units are zeta^e_i, where zeta is a root of
+    # unity of order m. So the value at prod g_i^a_i has the order m/gcd(sum e_i a_i, m).
+    N, d = chi.modulus(), chi.order()
+    m = int(chi.parent().zeta_order())
+    gens = [(int(g), int(g.multiplicative_order())) for g in chi.parent().unit_gens()]
+    exponents = [int(e) for e in chi.element()]
+    # the trace of a primitive o-th root of unity from Q(zeta_d) to QQ
+    trace = {o: moebius(o) * (euler_phi(d) // euler_phi(o)) for o in ZZ(m).divisors()}
+    traces = [0] * N
+    for a in product(*[range(n) for _, n in gens]):
+        u = 1 % N
+        for (g, _), i in zip(gens, a):
+            u = u * pow(g, i, N) % N
+        traces[u] = trace[m // gcd(sum(e * i for e, i in zip(exponents, a)), m)]
+    return d, tuple(traces[1:] + traces[:1])
+
+
+@cached_function
+def _character_orbits(N):
+    r"""
+    Return the Galois orbits of Dirichlet characters modulo `N`, in the order of the
+    LMFDB.
+
+    OUTPUT: a list of pairs; each pair consists of the key of an orbit, see
+    :func:`_character_key`, and of a character in the orbit
+
+    EXAMPLES:
+
+    The characters of order two modulo `15` have the conductors `5, 3, 15`, and those
+    modulo `12` have the conductors `12, 3, 4`, in the order of the LMFDB::
+
+        sage: from modsym_gl2.newform import _character_orbits
+        sage: orbits = _character_orbits(15)
+        sage: [key[0] for key, _ in orbits]
+        [1, 2, 2, 2, 4, 4]
+        sage: [chi.conductor() for _, chi in orbits if chi.order() == 2]
+        [5, 3, 15]
+        sage: [chi.conductor() for _, chi in _character_orbits(12) if chi.order() == 2]
+        [12, 3, 4]
+
+    TESTS::
+
+        sage: [key for key, _ in _character_orbits(1)]
+        [(1, (1,))]
+        sage: len(_character_orbits(625)), _character_orbits(625)[3][1].order()
+        (12, 5)
+    """
+    return sorted(((_character_key(chi), chi) for chi in DirichletGroup(N).galois_orbits(reps_only=True)),
+                  key=lambda x: x[0])
+
+
+@cached_function
+def _newform_orbits(N, k, c):
+    r"""
+    Return the trace forms of the Galois orbits of newforms of level `N`, weight `k` and
+    with a character in the Galois orbit number `c`, in the order of the LMFDB.
+
+    OUTPUT: a pair `(B, T)`, where `T` is the list of trace forms up to `q^B`; these
+    are all different, also after division by the first coefficients
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _newform_orbits
+        sage: B, T = _newform_orbits(23, 2, 1)
+        sage: B, T[0][:6]
+        (30, (2, -1, 0, -1, -2, -5))
+    """
+    chi = _character_orbits(N)[c - 1][1].minimize_base_ring()
+    S = CuspForms(Gamma0(N) if chi.is_trivial() else chi, k)
+    forms = S.newforms('a')
+    B = max(30, S.sturm_bound())
+    while True:
+        T = sorted(tuple(_absolute_trace(a) for a in g.coefficients(range(1, B + 1))) for g in forms)
+        if len(set(T)) == len(T) and len({tuple(a / t[0] for a in t) for t in T}) == len(T):
+            return B, T
+        B *= 2
+
+
+def _absolute_trace(a):
+    r"""
+    Return the trace of an element of a number field to the rational numbers.
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _absolute_trace
+        sage: K.<a> = CyclotomicField(3).extension(x^2 - 2)
+        sage: _absolute_trace(a^2), _absolute_trace(QQ(3))
+        (8, 3)
+    """
+    return a if a.parent() is QQ else a.trace()
 
 
 def cyclotomic_character(E):
@@ -374,6 +598,17 @@ def newform_of_eigensystem(E, names='a', proof=True):
         sage: S = ModularSymbols(Gamma_ns_plus(13), 2).cuspidal_submodule()
         sage: f = newform_of_eigensystem(S.eigensystem()); f
         q + a*q^2 + (-a^2 - 2*a)*q^3 + (a^2 - 2)*q^4 + (a^2 + 2*a - 2)*q^5 + O(q^6)
+
+    TESTS:
+
+    The spaces of modular symbols at each level are computed only once for all parts::
+
+        sage: from modsym_gl2.newform import _LEVEL_DATA
+        sage: M = ModularSymbols(Gamma_ns_plus(13), 4, sign=1)
+        sage: [(A.dimension(), A.newform().level()) for A in M.cuspidal_submodule().decomposition()]
+        [(1, 169), (1, 169), (1, 169), (2, 169), (2, 169), (2, 169), (9, 169)]
+        sage: sorted(H.level() for H in _LEVEL_DATA[M])
+        [13, 169]
     """
     M = E.ambient()
     G, k = M.group(), M.weight()
@@ -433,22 +668,34 @@ def _component(E, g, group, primes):
         sage: _component(E, E.polynomial(), Gamma0(121), [2, 3, 5, 7]) is None
         True
     """
-    X = SageModularSymbols(group, E.ambient().weight(), sign=1)
+    data = _level_data(E.ambient(), group)
+    X = data.space
     F = X.base_ring()
     R = PolynomialRing(F, 'x')
     g = R(g)
     # the operator theta on X
-    theta = matrix(F, X.rank())
-    for c, (name, n) in E._theta:
-        theta += c * (X.hecke_matrix(n) if name == 'T' else X.character()(n))
-    V = X.cuspidal_submodule().free_module()
-    if E._theta:
+    theta = data.theta(E._theta)
+    V = data.cuspidal
+    if F is QQ and g.degree() > 2:
+        # the summand of the decomposition under T_p where the minimal polynomial of a_p is zero
+        p0 = primes[0]
+        V = data.primary_part(p0, E.eigenvalue(p0).minpoly())
+        # g(theta) is zero on V if theta is T_p, or if g is the characteristic polynomial of theta on V
+        if V.rank() and E._theta != ((1, ('T', p0)),):
+            if V.rank() != g.degree() or theta.restrict(V, check=False).charpoly() != g:
+                V = _kernel_on(theta, V, g)
+    elif E._theta:
         V = _kernel_on(theta, V, g)
 
     def polynomial(p):
         # the polynomial P_p such that a_p = P_p(theta)
         a = E.eigenvalue(p)
         return R(a.list() if E.degree() > 1 else a)
+
+    def coefficients(p):
+        # the coefficients of P_p
+        c = polynomial(p).list()
+        return c + [0] * (E.degree() - len(c))
 
     # use a few primes to find a candidate
     for i, p in enumerate(primes):
@@ -474,10 +721,135 @@ def _component(E, g, group, primes):
     while len(rows) < E.degree():
         rows.append(rows[-1] * action)
     left = X.hecke_images(i, primes) * D
-    right = matrix(F, [[polynomial(p)[j] for j in range(E.degree())] for p in primes]) * matrix(F, rows)
+    right = matrix(F, [coefficients(p) for p in primes]) * matrix(F, rows)
     if left != right:
         return None
     return C
+
+
+class _LevelData:
+    r"""
+    Sage's space of modular symbols of sign `1` for a group `\Gamma_0(L)` or a Dirichlet
+    character modulo `L`, with data that are needed to find newforms in this space.
+
+    The newforms of all parts of a space are found in the same spaces, so these data are
+    computed only once, see :func:`_level_data`.
+
+    INPUT:
+
+    - ``group`` -- a group `\Gamma_0(L)` or a Dirichlet character modulo `L`
+
+    - ``k`` -- integer; the weight
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.newform import _LevelData
+        sage: data = _LevelData(Gamma0(37), 2)
+        sage: data.space
+        Modular Symbols space of dimension 3 for Gamma_0(37) of weight 2 with sign 1 over Rational Field
+        sage: data.cuspidal.dimension()
+        2
+    """
+    def __init__(self, group, k):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.newform import _LevelData
+            sage: chi = DirichletGroup(13).gen()^2
+            sage: _LevelData(chi, 2).space.base_ring()
+            Cyclotomic Field of order 6 and degree 2
+        """
+        self.space = SageModularSymbols(group, k, sign=1)
+        self.cuspidal = self.space.cuspidal_submodule().free_module()
+        self._thetas = {}
+        self._primary_parts = {}
+
+    def theta(self, theta):
+        r"""
+        Return the matrix of a linear combination of Hecke operators and diamond operators.
+
+        INPUT:
+
+        - ``theta`` -- tuple of pairs `(c, (\mathit{name}, n))`, where `c` is a rational
+          number, and `\mathit{name}` is ``'T'`` for the Hecke operator `T_n` and ``'<>'``
+          for the diamond operator `\langle n \rangle`, as in the systems of Hecke
+          eigenvalues of :mod:`modsym_gl2.eigensystem`
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.newform import _LevelData
+            sage: data = _LevelData(Gamma0(37), 2); X = data.space
+            sage: data.theta(((1, ('T', 2)), (2, ('T', 3)))) == X.hecke_matrix(2) + 2*X.hecke_matrix(3)
+            True
+            sage: data.theta(()) == 0
+            True
+        """
+        if theta not in self._thetas:
+            X = self.space
+            A = matrix(X.base_ring(), X.rank())
+            for c, (name, n) in theta:
+                A += c * (X.hecke_matrix(n) if name == 'T' else X.character()(n))
+            self._thetas[theta] = A
+        return self._thetas[theta]
+
+    def primary_part(self, p, f):
+        r"""
+        Return the subspace of the cuspidal modular symbols where `f(T_p)` is zero.
+
+        The decomposition of the cuspidal modular symbols under `T_p` is computed only
+        once.
+
+        INPUT:
+
+        - ``p`` -- prime number that does not divide the level; the base ring of the space
+          must be the rational numbers
+
+        - ``f`` -- irreducible polynomial over the rational numbers
+
+        EXAMPLES:
+
+        The two newforms of level 37 have the eigenvalues `-2` and `0` of `T_2`::
+
+            sage: from modsym_gl2.newform import _LevelData
+            sage: data = _LevelData(Gamma0(37), 2)
+            sage: x = polygen(QQ)
+            sage: [data.primary_part(2, x - a).dimension() for a in (-2, 0, 1)]
+            [1, 1, 0]
+        """
+        from .space import _primary_parts
+        if p not in self._primary_parts:
+            T = self.space.hecke_matrix(p)
+            self._primary_parts[p] = _primary_parts(T, self.cuspidal, algorithm='multimodular')
+        return next((W for W, g in self._primary_parts[p] if list(g) == list(f)), self.cuspidal.zero_submodule())
+
+
+def _level_data(M, group):
+    r"""
+    Return the data at a level that are needed to find the newforms of the parts of a space.
+
+    INPUT:
+
+    - ``M`` -- ambient space of modular symbols for a group `\Gamma_G`
+
+    - ``group`` -- a group `\Gamma_0(L)` or a Dirichlet character modulo `L`
+
+    OUTPUT: a :class:`_LevelData` for the weight of ``M``; it is the same object for all
+    parts of ``M``, as long as ``M`` exists
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.newform import _level_data
+        sage: M = ModularSymbols(Gamma_ns_plus(13), 2, sign=1)
+        sage: data = _level_data(M, Gamma0(169)); data.space
+        Modular Symbols space of dimension 15 for Gamma_0(169) of weight 2 with sign 1 over Rational Field
+        sage: _level_data(M, Gamma0(169)) is data
+        True
+    """
+    data = _LEVEL_DATA.setdefault(M, {})
+    if group not in data:
+        data[group] = _LevelData(group, M.weight())
+    return data[group]
 
 
 @quiet
