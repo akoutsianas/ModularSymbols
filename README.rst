@@ -21,6 +21,9 @@ modulo N is in G. The package computes
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
   proofs that a prime number does not divide the index of a subgroup;
 
+- the period matrix of the Jacobian of X_G, with any precision, and a basis of the homology
+  group H₁(X_G, ℤ);
+
 - local expansions of the holomorphic differentials at points, their p-adic integrals in
   residue discs, the bounds of Chabauty, Coleman and Strassmann for the numbers of rational
   points in residue discs, and the Mordell–Weil sieve;
@@ -1340,6 +1343,56 @@ the fibre product of X₀(2) and X_ns⁺(13) the matrix c is the diagonal matrix
 The genus of X_H must be at least two.
 
 
+Period matrices
+---------------
+
+Let ω₁, …, ω_g be the basis of ``holomorphic_differentials``, and let γ₁, …, γ_2g be a basis
+of the homology group H₁(X_G, ℤ). The period matrix has the integral of ω_i over γ_j in row i
+and column j, and its columns generate a lattice Λ with J(ℂ) = ℂ^g/Λ. The precision is given
+in bits, and the option ``cycles=True`` returns also the basis of H₁(X_G, ℤ), which consists
+of cuspidal modular symbols. For the curve X_{D₁₀}(11) of genus six::
+
+    sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+    sage: P, gamma = G.period_matrix(100, cycles=True)
+    sage: P.dimensions(), P.base_ring()
+    ((6, 12), Complex Field with 100 bits of precision)
+    sage: len(gamma), gamma[0]
+    (12, (-7,3;2,-1))
+
+The first differential belongs to the newform of the elliptic curve 121b1. So its periods,
+which are the first row of the matrix, lie in a lattice of rank two. We compute their
+coordinates in the basis of the period lattice of 121b1. They are integers up to rounding
+errors, and the elementary divisors 1, 1 show that the periods generate the whole lattice::
+
+    sage: G.holomorphic_differentials().basis()[0].q_expansion(6)
+    q - q^3 - 2*q^4 - 3*q^5 + O(q^6)
+    sage: w1, w2 = EllipticCurve('121b1').period_lattice().basis(prec=100)
+    sage: A = matrix([[w1.real(), w2.real()], [w1.imag(), w2.imag()]])
+    sage: X = matrix([A.solve_right(vector([z.real(), z.imag()])) for z in P.row(0)])
+    sage: Y = X.apply_map(lambda a: a.round()); Y.transpose()
+    [ 0  1  1  0  1 -2  0  0  0  0  1  0]
+    [ 0 -2 -2  0 -2  4  1 -1  1  0 -1  0]
+    sage: max(abs(a) for a in (X - Y).list()) < 1e-25
+    True
+    sage: Y.elementary_divisors()[:3]
+    [1, 1, 0]
+
+The Hecke operator T₂ acts on the differentials by a matrix H, and on H₁(X_G, ℤ) by an
+integral matrix B. The integral of T₂ω over γ equals the integral of ω over T₂γ, so
+H P = P Bᵗ, where Bᵗ is the transpose of B. This tests the whole matrix::
+
+    sage: H = G.holomorphic_differentials().hecke_matrix(2)
+    sage: C = matrix([c.element() for c in gamma])
+    sage: B = C.solve_left(C * gamma[0].parent().hecke_matrix(2)); B.denominator()
+    1
+    sage: max(abs(a) for a in (H * P - P * B.transpose()).list()) < 1e-25
+    True
+
+The error of each entry is about 2^-prec, where prec is the precision. This is not proved,
+since the number of terms of the Fourier expansions is chosen with an estimate of the size
+of the coefficients. The genus must be at least two.
+
+
 Use cases
 ---------
 
@@ -1745,6 +1798,9 @@ Files
 ``jacobian.py``, ``mordell_weil.py``
     Jacobians of modular curves, modulo prime numbers and over ℚ; the rank of J(ℚ),
     subgroups of finite index, and their saturation
+
+``periods.py``
+    the period matrix of the Jacobian of a modular curve
 
 ``torsion.py``
     the torsion subgroup of J(ℚ), and its subgroup of cuspidal divisors
