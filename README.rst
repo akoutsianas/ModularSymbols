@@ -1754,6 +1754,10 @@ points of the curves in the LMFDB.
 The torsion subgroups of Jacobians are compared with the theorems of Mazur and Ogg, and
 with the literature. The images of divisors in the groups J(𝔽_p)/ℓJ(𝔽_p) are compared
 with the multiples of ℓ in these groups.
+The period matrices are compared with integrals along closed paths that use only the Fourier
+expansions at the cusp ∞. They must be compatible with the Hecke operators, with maps between
+modular curves and with the bilinear relations of Riemann, and the periods of newforms with
+rational coefficients are compared with the period lattices of elliptic curves.
 
 
 Files
