@@ -21,8 +21,8 @@ modulo N is in G. The package computes
   that generate a subgroup of finite index of J(ℚ), the torsion subgroup of J(ℚ), and
   proofs that a prime number does not divide the index of a subgroup;
 
-- the period matrix of the Jacobian of X_G, with any precision, and a basis of the homology
-  group H₁(X_G, ℤ);
+- the period matrix of the Jacobian of X_G, with any precision, a basis of the homology
+  group H₁(X_G, ℤ), and the Abel–Jacobi map, which finds relations between divisors in J(ℂ);
 
 - local expansions of the holomorphic differentials at points, their p-adic integrals in
   residue discs, the bounds of Chabauty, Coleman and Strassmann for the numbers of rational
@@ -1393,6 +1393,51 @@ since the number of terms of the Fourier expansions is chosen with an estimate o
 of the coefficients. The genus must be at least two.
 
 
+Abel–Jacobi map
+---------------
+
+The Abel–Jacobi map sends a divisor D = Σ n_P P on X_G to Σ n_P ∫ (ω₁, …, ω_g), where each
+integral goes from the cusp ∞ to P. The result depends on the paths only up to the lattice
+Λ of the period matrix, so it is a point of J(ℂ) = ℂ^g/Λ. If D has degree zero, then by the
+theorem of Abel and Jacobi this point is zero exactly when D is the divisor of a rational
+function. The points of D can be points of the model, given by their coordinates, as points
+over number fields or as closed points, and also cusps and points τ of the upper half plane.
+The method ``coordinates`` returns the coordinates of the image in the basis of Λ, between
+-1/2 and 1/2, and the method ``relations`` finds the integral relations between the images of
+several divisors with LLL.
+
+For the curve X_{D₁₀}(11), the torsion subgroup of J(ℚ) is ℤ/5 × ℤ/5, and the divisor of
+``mordell_weil_subgroup`` has infinite order. The relations show both facts::
+
+    sage: AJ = G.abel_jacobi_map(); AJ.precision()
+    53
+    sage: T = G.mordell_weil_torsion(); [n for n, D in T]
+    [5, 5]
+    sage: E, = G.mordell_weil_subgroup()
+    sage: AJ.relations([E] + [D for n, D in T])
+    [0 5 0]
+    [0 0 5]
+
+The curve X₀(43) has the rational point (-3/2 : 1 : 1) with complex multiplication by the
+order of discriminant -43. It is the image of the Heegner point τ = (-43 + √-43)/86, and the
+two have the same image in ℂ³. The difference of the two cusps has order seven, as the
+theorem of Ogg says::
+
+    sage: AJ43 = GammaG(Gamma0(43)).abel_jacobi_map()
+    sage: K.<a> = QuadraticField(-43)
+    sage: AJ43([-3/2, 1, 1])  # abs tol 1e-14
+    (0.279122294899629, -0.661051970599489, -0.00353729297021970)
+    sage: AJ43((-43 + a) / 86)  # abs tol 1e-14
+    (0.279122294899629, -0.661051970599489, -0.00353729297021970)
+    sage: x = AJ43.coordinates([(1, Cusp(0)), (-1, Cusp(oo))]); 7 * x  # abs tol 1e-12
+    (0.0, -1.0, 0.0, 1.0, 0.0, 2.0)
+    sage: AJ43.relations([[(1, Cusp(0)), (-1, Cusp(oo))]])
+    [7]
+
+The images have an error of about 2^-prec, where prec is the precision in bits; the default is
+53. As for the period matrices, this is not proved. The genus must be at least two.
+
+
 Use cases
 ---------
 
@@ -1699,6 +1744,12 @@ What you should know
     verbose 1 (...: curve.py, _canonical_model) computed a canonical model, defined by 1 equation (time = ...)
     sage: set_verbose(0)
 
+- The Abel–Jacobi map finds a point of the model among the points above its j-invariant by
+  comparing their coordinates numerically, and it finds relations with LLL. So its relations
+  are not proved, and a relation with large coefficients can be missed; then a larger
+  precision helps. The methods ``mordell_weil_torsion`` and ``is_mordell_weil_saturated``
+  give proofs.
+
 - The method ``rational_points`` searches on the model of ``canonical_model`` or
   ``hyperelliptic_model``, and the height depends on the model. On a canonical model in ℙⁿ,
   where n = g - 1, the running time grows like B^(2/n), so the bound can be much larger for
@@ -1758,6 +1809,10 @@ The period matrices are compared with integrals along closed paths that use only
 expansions at the cusp ∞. They must be compatible with the Hecke operators, with maps between
 modular curves and with the bilinear relations of Riemann, and the periods of newforms with
 rational coefficients are compared with the period lattices of elliptic curves.
+The Abel–Jacobi map must map the divisors of rational functions to zero, and the relations
+that it finds between rational points must hold in the groups J(𝔽_p). The images of the
+points of the upper half plane are compared with the integrals of the Fourier expansions at
+∞, and they must not change under Γ_G.
 
 
 Files
@@ -1805,6 +1860,9 @@ Files
 
 ``periods.py``
     the period matrix of the Jacobian of a modular curve
+
+``abel_jacobi.py``
+    the Abel–Jacobi map
 
 ``torsion.py``
     the torsion subgroup of J(ℚ), and its subgroup of cuspidal divisors

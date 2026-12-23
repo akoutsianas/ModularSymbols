@@ -43,7 +43,8 @@ see :meth:`~modsym_gl2.heegner.HeegnerPoints._fourier_coefficients`. We only nee
 integrals over the Manin symbols that form the basis of the space of modular symbols.
 
 The number of terms of each series is chosen with an estimate of the size of the Fourier
-coefficients that are computed, so the precision of the result is not proved.
+coefficients that are computed, so the precision of the result is not proved. The same series
+give the Abel-Jacobi map, see :mod:`modsym_gl2.abel_jacobi`.
 
 EXAMPLES:
 
@@ -213,12 +214,9 @@ def _manin_integrals(H, symbols, bits):
         sage: [W.newform().analytic_rank() for W in G.holomorphic_differentials().decomposition()]
         [1, 0]
     """
-    S = H._space
-    N = int(S._eisenstein().level())
     level = int(H._even.level())
-    h_oo = int(S.period())
+    h_oo = int(H._space.period())
     cusps, cosets = H._cusps()
-    g = H._transformation.nrows()
 
     def coset(x):
         # the triple (k, d, t) such that x is in the coset of gamma_k diag(1, d) T^t; then
@@ -226,26 +224,84 @@ def _manin_integrals(H, symbols, bits):
         # z replaced by z + t
         return cosets[H._even._gl2_coset(tuple(a % level for a in x))[1]]
 
-    # Each Manin symbol {x(0), x(oo)} gives two series. We describe them by the number of
-    # the symbol, a factor, the number k of a cusp, the integers d and t, and the square r
-    # of the imaginary part of the point where we evaluate; the points are i*y and i/y.
+    def point(r):
+        # the point i*sqrt(r); r is rational, so that its precision can be as large as needed
+        return lambda C: C.gen() * C(r).sqrt()
+
+    # Each Manin symbol {x(0), x(oo)} gives two series, which we evaluate at the points i*y
+    # and i/y
     series = []
     for i, (a, b, c, d) in enumerate(symbols):
         k1, d1, t1 = coset((a, b, c, d))
         k2, d2, t2 = coset((b, -a, d, -c))
         h1, h2 = cusps[k1][1], cusps[k2][1]
-        series.append((i, QQ((-h1, h_oo)), k1, d1, t1, QQ((h1, h2))))
-        series.append((i, QQ((h2, h_oo)), k2, d2, t2, QQ((h2, h1))))
+        series.append((i, QQ((-h1, h_oo)), k1, d1, t1, sqrt(h1 / h2), point(QQ((h1, h2)))))
+        series.append((i, QQ((h2, h_oo)), k2, d2, t2, sqrt(h2 / h1), point(QQ((h2, h1)))))
+    return _series_sums(H, series, len(symbols), bits)
+
+
+def _series_sums(H, series, rows, bits):
+    r"""
+    Return sums of series that are given by the Fourier expansions of the differentials of the
+    model at the cusps.
+
+    INPUT:
+
+    - ``H`` -- the object of :class:`~modsym_gl2.heegner.HeegnerPoints` for the group
+
+    - ``series`` -- a list of tuples `(i, c, k, d, t, y, z)`: the number `i` of a row, a
+      rational number `c`, the number `k` of a cusp in the list of
+      :meth:`~modsym_gl2.heegner.HeegnerPoints._cusps`, integers `d` and `t`, a positive real
+      number `y`, and a function `z` that returns a point of the upper half plane whose
+      imaginary part is at least `y`, as an element of a given complex field
+
+    - ``rows`` -- integer; the number of rows
+
+    - ``bits`` -- integer; the absolute precision in bits
+
+    OUTPUT: a matrix over a complex field with ``rows`` rows. Let `\sum_n b_n e^{2 \pi i n
+    z/h}` be the Fourier expansion of a differential at the cusp `k` of width `h`, and let
+    `\sigma_d` be the automorphism `\zeta_N \mapsto \zeta_N^d` of the field of the
+    coefficients. The entry in row `i` and in the column of the differential is the sum of
+
+    .. MATH::
+
+        c \sum_{n \geq 1} \frac{\sigma_d(b_n)}{n} e^{2 \pi i n (z + t)/h}
+
+    over the series whose row is `i`.
+
+    EXAMPLES:
+
+    The integral of `f \, dq/q` from `\infty` to a point `z` of the upper half plane is
+    `\sum_n \frac{b_n}{n} q^n`, where `q = e^{2 \pi i z}`, if `\infty` has width one. For the
+    newform of `X_0(37)` of analytic rank zero and `z = i/2`::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.periods import _series_sums
+        sage: G = GammaG(Gamma0(37))
+        sage: V = [W for W in G.holomorphic_differentials().decomposition() if W.newform().analytic_rank() == 0][0]
+        sage: w, = V.basis()
+        sage: I = _series_sums(G._heegner(), [(0, 1, 0, 1, 0, 1/2, lambda C: C.gen() / 2)], 1, 60)
+        sage: z = w.vector() * I.row(0)
+        sage: f = w.q_expansion(100); q = exp(-pi.n(100))
+        sage: abs(z - sum(f[n] / n * q^n for n in range(1, 100))) < 1e-17
+        True
+    """
+    S = H._space
+    N = int(S._eisenstein().level())
+    cusps = H._cusps()[0]
+    h_oo = int(S.period())
+    g = H._transformation.nrows()
     heights = {}
-    for _, _, k, _, _, r in series:
-        heights[k] = min(heights.get(k, r), r)
+    for _, _, k, _, _, y, _ in series:
+        heights[k] = min(heights.get(k, float(y)), float(y))
 
     # The number of terms. Let c be the maximum of |b_n|/n, times the factor h/h_oo. Then the tail
     # of a series after n terms is at most c |x|^n/(1/|x| - 1) <= c |x|^n h/(2 pi y), so we need
     # more terms if this factor is large. Since b_n = O(n^(1/2 + epsilon)), the maximum belongs
     # to a small n, and we find it among the coefficients that we compute.
     def extra_bits(k, c):
-        return max(0, ceil(log2(c * cusps[k][1] / (2 * pi * sqrt(heights[k])))))
+        return max(0, ceil(log2(c * cusps[k][1] / (2 * pi * heights[k]))))
 
     def coefficient_bound(k):
         A, denominator, exponents = data[k]
@@ -259,8 +315,8 @@ def _manin_integrals(H, symbols, bits):
     extra = {k: extra_bits(k, COEFFICIENT_BOUND) for k in heights}
     while True:
         data = {}
-        for k, r in heights.items():
-            n = _number_of_terms(bits + extra[k], cusps[k][1], sqrt(r))
+        for k, y in heights.items():
+            n = _number_of_terms(bits + extra[k], cusps[k][1], y)
             if H._memory(n) > MAX_MEMORY:
                 raise ArithmeticError(f"too many Fourier coefficients are needed for {bits} bits of precision")
             data[k] = H._fourier_coefficients(k, n + 1)
@@ -274,31 +330,31 @@ def _manin_integrals(H, symbols, bits):
         # a row of A; the factors of the series are at most N
         return ceil(log2(N * A.ncols() * max(1, max(abs(a) for a in A.list())) / denominator))
 
-    precision = bits + max(size(A, denominator) for A, denominator, _ in data.values()) + GUARD_BITS
+    precision = bits + max([size(A, denominator) for A, denominator, _ in data.values()], default=0) + GUARD_BITS
     C = ComplexField(precision + 32)
     two_pi_i = 2 * C.pi() * C.gen()
     zeta = [(two_pi_i * m / N).exp() for m in range(N)]
     scale = ZZ(2)**precision
-    result = matrix(C, len(symbols), g)
+    result = matrix(C, rows, g)
     for k, (A, denominator, exponents) in data.items():
         h = cusps[k][1]
         mine = [s for s in series if s[2] == k]
         # B contains the real and imaginary parts of 2^precision*zeta_N^(d*m)*x^n/n, rounded to
-        # integers, where x = exp(2*pi*i*(t + i*y)/h); its rows belong to the columns of A
+        # integers, where x = exp(2*pi*i*(t + z)/h); its rows belong to the columns of A
         columns = []
-        for _, _, _, d, t, r in mine:
-            x = (two_pi_i * (t + C.gen() * C(r).sqrt()) / h).exp()
+        for _, _, _, d, t, y, z in mine:
+            x = (two_pi_i * (t + z(C)) / h).exp()
             powers = [zeta[d * m % N] for m in exponents]
             real, imag = [0] * A.ncols(), [0] * A.ncols()
             u = C(scale)
-            for n in range(1, _number_of_terms(bits + extra[k], h, sqrt(r)) + 1):
+            for n in range(1, _number_of_terms(bits + extra[k], h, y) + 1):
                 u *= x
-                for j, z in enumerate(powers, n * len(exponents)):
-                    w = u * z / n
+                for j, w in enumerate(powers, n * len(exponents)):
+                    w = u * w / n
                     real[j], imag[j] = w.real().round(), w.imag().round()
             columns += [real, imag]
         Y = A * matrix(ZZ, columns).transpose()
-        for s, (i, factor, _, _, _, _) in enumerate(mine):
+        for s, (i, factor, _, _, _, _, _) in enumerate(mine):
             for e in range(g):
                 result[i, e] += factor * C(Y[e, 2*s], Y[e, 2*s + 1]) / (denominator * scale)
     return result

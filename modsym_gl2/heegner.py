@@ -791,30 +791,64 @@ class HeegnerPoints(SageObject):
             sage: abs((u[1]/u[0] + 1/2)^2 + 1) < 2^-90
             True
         """
-        cusps, cosets = self._cusps()
-        N = int(self._space._eisenstein().level())
-        g = self._transformation.nrows()
         elliptic = self._elliptic_action(D)
         # more bits are lost if we compute derivatives
         bits = prec + 32
         if elliptic is not None and any(elliptic[j] == j for _, j in points):
             bits += 64
         C = ComplexField(bits)
-        two_pi_i = 2 * C.pi() * C.gen()
         sqrt_D = C(D).sqrt()
+        # the order of the elliptic point, or 1
+        orders = [(3 if D == -3 else 2) if elliptic is not None and elliptic[j] == j else 1 for _, j in points]
+        return self._differentials_at([((sqrt_D - b) / (2*a), j, n) for ((a, b, _), j), n in zip(points, orders)], bits)
+
+    def _differentials_at(self, points, bits):
+        r"""
+        Return the differentials that belong to the model, at some points of the modular curve.
+
+        INPUT:
+
+        - ``points`` -- list of triples `(\tau, j, n)`: a point `\tau` of the upper half plane,
+          the number `j` of a coset, and the order `n` of the point `\gamma \tau` as an elliptic
+          point, or `n = 1` if it is not an elliptic point, where `\gamma` is in the coset
+
+        - ``bits`` -- integer; the precision in bits
+
+        OUTPUT: a list that contains two vectors `u` and `v` of complex numbers for each
+        point, as in the method :meth:`_differentials`
+
+        EXAMPLES:
+
+        A point of `X_{\mathrm{ns}}^+(13)` that is not a Heegner point. Its coordinates satisfy
+        the equation of the canonical model::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.heegner import HeegnerPoints
+            sage: G = Gamma_ns_plus(13)
+            sage: H = HeegnerPoints(G)
+            sage: (u, v), = H._differentials_at([(CC(0.1, 1.2), 5, 1)], 60)
+            sage: F, = G.canonical_model().defining_polynomials()
+            sage: abs(F(*u)) / max(abs(x) for x in u)^4 < 1e-15
+            True
+        """
+        cusps, cosets = self._cusps()
+        N = int(self._space._eisenstein().level())
+        g = self._transformation.nrows()
+        C = ComplexField(bits)
+        two_pi_i = 2 * C.pi() * C.gen()
         result = [None] * len(points)
         points_at_cusp = [[] for _ in cusps]
-        for i, ((a, b, _), j) in enumerate(points):
-            points_at_cusp[cosets[j][0]].append((i, (sqrt_D - b) / (2*a), j))
+        for i, (tau, j, n) in enumerate(points):
+            points_at_cusp[cosets[j][0]].append((i, C(tau), j, n))
         for k, data in enumerate(points_at_cusp):
             if not data:
                 continue
             h = cusps[k][1]
-            lengths = [_number_of_terms(bits, h, tau.imag()) for _, tau, _ in data]
+            lengths = [_number_of_terms(bits, h, tau.imag()) for _, tau, _, _ in data]
             if self._memory(max(lengths)) > MAX_MEMORY:
                 raise ArithmeticError("too many Fourier coefficients are needed")
             A, denominator, M = self._fourier_coefficients(k, max(lengths))
-            for (i, tau, j), length in zip(data, lengths):
+            for (i, tau, j, n), length in zip(data, lengths):
                 # B contains the real and imaginary parts of zeta^(d*m)*q^r, as integers
                 _, d, t = cosets[j]
                 q = (two_pi_i * (tau + t) / h).exp()
@@ -827,10 +861,6 @@ class HeegnerPoints(SageObject):
                         B.append([y.real().round(), y.imag().round()])
                     x *= q
                 B = matrix(ZZ, B + [[0, 0]] * (A.ncols() - len(B)))
-                # the order of the elliptic point
-                n = 1
-                if elliptic is not None and elliptic[j] == j:
-                    n = 3 if D == -3 else 2
                 y = 2 * tau.imag() * C.gen()
                 F = [vector(C, g), vector(C, g)]
                 for l in range(2*n if self._hyperelliptic else n):
