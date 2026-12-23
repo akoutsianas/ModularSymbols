@@ -73,7 +73,7 @@ those of the model::
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
-from math import ceil, log2, sqrt
+from math import ceil, log2, pi, sqrt
 
 from sage.matrix.constructor import matrix
 from sage.misc.verbose import verbose
@@ -85,6 +85,10 @@ from .heegner import MAX_MEMORY, _number_of_terms
 
 # extra bits for the rounding errors and for the tails of the series
 GUARD_BITS = 10
+
+# the first guess for the size c of the Fourier coefficients in _manin_integrals; in all examples
+# that we tried, c is smaller
+COEFFICIENT_BOUND = 64
 
 
 def period_matrix(group, prec=53, cycles=False):
@@ -236,15 +240,23 @@ def _manin_integrals(H, symbols, bits):
     for _, _, k, _, _, r in series:
         heights[k] = min(heights.get(k, r), r)
 
-    def size(A, denominator):
-        # an upper bound for log_2(N * sum |a|/denominator), where a runs over the entries of
-        # a row of A; the factors of the series are at most N
-        return ceil(log2(N * A.ncols() * max(1, max(abs(a) for a in A.list())) / denominator))
+    # The number of terms. Let c be the maximum of |b_n|/n, times the factor h/h_oo. Then the tail
+    # of a series after n terms is at most c |x|^n/(1/|x| - 1) <= c |x|^n h/(2 pi y), so we need
+    # more terms if this factor is large. Since b_n = O(n^(1/2 + epsilon)), the maximum belongs
+    # to a small n, and we find it among the coefficients that we compute.
+    def extra_bits(k, c):
+        return max(0, ceil(log2(c * cusps[k][1] / (2 * pi * sqrt(heights[k])))))
 
-    # The Fourier coefficients at the cusps. The tail of a series is at most N times the
-    # bound for the coefficients, times 1/(1 - |x|) <= N, times |x|^n, so we need more terms
-    # if the coefficients are large.
-    extra = dict.fromkeys(heights, 0)
+    def coefficient_bound(k):
+        A, denominator, exponents = data[k]
+        e = len(exponents)
+        c = max(sum(abs(a) for a in row[n*e:(n + 1)*e]) / n
+                for row in map(list, A.rows()) for n in range(1, len(row) // e))
+        return c * cusps[k][1] / (h_oo * denominator)
+
+    # The coefficients are expensive to compute, and we want to do it only once. So we start with
+    # a guess for c that is usually too large.
+    extra = {k: extra_bits(k, COEFFICIENT_BOUND) for k in heights}
     while True:
         data = {}
         for k, r in heights.items():
@@ -252,10 +264,16 @@ def _manin_integrals(H, symbols, bits):
             if H._memory(n) > MAX_MEMORY:
                 raise ArithmeticError(f"too many Fourier coefficients are needed for {bits} bits of precision")
             data[k] = H._fourier_coefficients(k, n + 1)
-        new = {k: size(A, denominator) + ceil(log2(N)) for k, (A, denominator, _) in data.items()}
+        new = {k: extra_bits(k, coefficient_bound(k)) for k in data}
         if all(new[k] <= extra[k] for k in data):
             break
         extra = {k: max(new[k], extra[k]) for k in data}
+
+    def size(A, denominator):
+        # an upper bound for log_2(N * sum |a|/denominator), where a runs over the entries of
+        # a row of A; the factors of the series are at most N
+        return ceil(log2(N * A.ncols() * max(1, max(abs(a) for a in A.list())) / denominator))
+
     precision = bits + max(size(A, denominator) for A, denominator, _ in data.values()) + GUARD_BITS
     C = ComplexField(precision + 32)
     two_pi_i = 2 * C.pi() * C.gen()

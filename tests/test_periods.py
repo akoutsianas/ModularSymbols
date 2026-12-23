@@ -26,6 +26,7 @@ from test_mordell_weil import D10
 
 from modsym_gl2 import periods
 from modsym_gl2.all import GammaG, Gamma_ns_plus, Gamma_S4, Gamma_sp, Gamma_sp_plus
+from modsym_gl2.heegner import HeegnerPoints
 
 PREC = 100
 
@@ -258,6 +259,22 @@ def test_precision(G):
         assert P.base_ring() is ComplexField(prec)
         P = P.change_ring(exact.base_ring())
         assert all(abs(a - z) <= (1 + abs(z)) / 2**prec for a, z in zip(P.list(), exact.list()))
+
+
+def test_number_of_terms(monkeypatch):
+    """
+    The Fourier expansions at the four cusps of X_0(26) are computed only once. If the first guess for
+    the size of the coefficients is too small, then they are computed again with more terms.
+    """
+    G = GammaG(Gamma0(26))
+    calls = []
+    function = HeegnerPoints._fourier_coefficients
+    monkeypatch.setattr(HeegnerPoints, "_fourier_coefficients", lambda *args: calls.append(args) or function(*args))
+    P = G.period_matrix(PREC)
+    assert sorted(k for _, k, _ in calls) == [0, 1, 2, 3]
+    monkeypatch.setattr(periods, "COEFFICIENT_BOUND", 0.001)
+    assert is_zero(P - G.period_matrix(PREC + 20))
+    assert sorted(k for _, k, _ in calls[4:]) == [0, 0, 1, 1, 2, 2, 3, 3]
 
 
 def test_errors(monkeypatch):
