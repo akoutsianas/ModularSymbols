@@ -20,13 +20,14 @@ from itertools import count, product
 
 import pytest
 from isomorphisms import isomorphism
-from sage.all import QQ, ZZ, ComplexField, Cusp, Gamma0, Gamma1, Permutation, SL2Z, block_matrix, cremona_optimal_curves, imag_part, matrix, oo, prime_range, real_part, vector
+from sage.all import QQ, ZZ, ComplexField, Cusp, Gamma0, Gamma1, SL2Z, block_matrix, cremona_optimal_curves, imag_part, matrix, oo, prime_range, real_part, vector
 from test_maps import MAPS
 from test_mordell_weil import D10
 
 from modsym_gl2 import periods
 from modsym_gl2.all import GammaG, Gamma_ns_plus, Gamma_S4, Gamma_sp, Gamma_sp_plus
 from modsym_gl2.heegner import HeegnerPoints
+from modsym_gl2.periods import intersection_matrix
 
 PREC = 100
 
@@ -55,34 +56,6 @@ def lattice_coordinates(P, A):
     Y = X.apply_map(lambda x: x.round())
     assert is_zero(X - Y)
     return Y
-
-
-def intersection_matrix(G):
-    """
-    Return the intersection numbers of the cycles.
-
-    The paths x{0, oo}, for the cosets x of Gamma_G in SL2(Z), are the edges of a graph on X_G, whose
-    vertices are the cusps. The edges at the cusp x(0) are those of x, xU, xU^2, ..., in clockwise
-    order, where U = (1, 0; 1, 1). If two cycles leave the cusp along these edges with the
-    multiplicities a_i and b_i, which are negative if they arrive there, then the cusp contributes
-    sum_(i < j) (a_j b_i - a_i b_j)/2 to their intersection number.
-    """
-    C = periods_and_cycles(G)[1]
-    H = G.to_even_subgroup()
-    S, U = ([H.coset_index(x.matrix() * g) for x in H.coset_reps()]
-            for g in (matrix(ZZ, 2, [0, -1, 1, 0]), matrix(ZZ, 2, [1, 0, 1, 1])))
-    A = matrix(QQ, C.nrows(), H.index())
-    for x, column in zip(G.modular_symbols().manin_symbols_basis(), C.columns()):
-        # the edge of xS is the edge of x in the opposite direction
-        j = H.coset_index(x.lift_to_sl2z())
-        A.set_column(j, A.column(j) + column)
-        A.set_column(S[j], A.column(S[j]) - column)
-    E = matrix(QQ, C.nrows())
-    for cusp in Permutation([j + 1 for j in U]).to_cycles():
-        B = A.matrix_from_columns([j - 1 for j in cusp])
-        X = B * matrix(QQ, len(cusp), lambda i, j: i < j) * B.transpose()
-        E += (X.transpose() - X) / 2
-    return E.change_ring(ZZ)
 
 
 def hermitian_form(G):

@@ -162,6 +162,7 @@ are not proved either.
 #                  https://www.gnu.org/licenses/
 # ****************************************************************************
 
+from itertools import product
 from math import ceil, log2
 
 from sage.libs.pari import pari
@@ -169,7 +170,7 @@ from sage.matrix.constructor import block_matrix, identity_matrix, matrix, zero_
 from sage.misc.cachefunc import cached_method
 from sage.misc.verbose import verbose
 from sage.modular.cusps import Cusp
-from sage.modules.free_module_element import vector
+from sage.modules.free_module_element import FreeModuleElement, vector
 from sage.rings.cc import CC
 from sage.rings.complex_mpfr import ComplexField
 from sage.rings.infinity import infinity
@@ -597,6 +598,273 @@ class AbelJacobiMap(SageObject):
         return matrix(ZZ, len(rows), m, rows).echelon_form()
 
     ###########################################################################
+    # Jacobi inversion
+    ###########################################################################
+
+    def jacobi_inversion(self, z, base=None):
+        r"""
+        Return the effective divisor of degree `g` whose image is a given point.
+
+        See :mod:`modsym_gl2.jacobi_inversion`.
+
+        INPUT:
+
+        - ``z`` -- a point of `\CC^g`, as a vector, or a divisor of degree zero, see
+          :meth:`__call__`; then its image is used
+
+        - ``base`` -- an effective divisor `B` of degree `g` (default: `g \infty`)
+
+        OUTPUT: a list of pairs `(m, P)` of a positive integer `m` and the list `P` of the
+        homogeneous coordinates of a point of the model over the complex field with the
+        precision of the map, sorted by `m`. The divisor `D = \sum m P` has degree `g`, and the
+        image of `D - B` is `z`, up to the lattice. An error is raised if `D` is special, since
+        then it is not unique.
+
+        The divisor `D` is computed numerically, see :mod:`modsym_gl2.jacobi_inversion`. If
+        `z` is the image of a divisor over `\QQ`, then :meth:`effective_divisor` returns `D`
+        exactly.
+
+        EXAMPLES:
+
+        The Heegner point of discriminant `-4` of `X_0(37)` consists of its two elliptic points
+        of order two. Jacobi inversion finds them from the image of this point minus twice the
+        cusp `\infty`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(37))
+            sage: P, = G.heegner_points(-4); P
+            {(a - 1/2 : -3/8 : 1) | a^2 + 1 = 0}
+            sage: A = G.abel_jacobi_map()
+            sage: D = A.jacobi_inversion([(1, P), (-2, Infinity)])
+            sage: [m for m, _ in D], [Q[0] for _, Q in D]  # abs tol 1e-12
+            ([1, 1], [-0.5 - 1.0*I, -0.5 + 1.0*I])
+
+        The point `z` can be any vector::
+
+            sage: z = A([(1, P), (-2, Infinity)]) / 3
+            sage: [m for m, _ in A.jacobi_inversion(z)]
+            [1, 1]
+
+        On `X_{\mathrm{sp}}^+(11)`, the canonical class is the class of the sum of the two
+        points at infinity `(1 : -1 : 0)` and `(1 : 0 : 0)`. Its effective divisors are the sums
+        of a point and its image under the hyperelliptic involution, so they are not unique::
+
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: A.jacobi_inversion([(1, [1, 0, 0]), (-1, [1, -1, 0])])
+            Traceback (most recent call last):
+            ...
+            ValueError: the divisor is special, so it is not unique
+
+        TESTS::
+
+            sage: A.jacobi_inversion([(1, [0, 0, 1])])
+            Traceback (most recent call last):
+            ...
+            ValueError: the divisor must have degree zero
+            sage: A.jacobi_inversion(vector([1, 2]), base=[(1, Infinity)])
+            Traceback (most recent call last):
+            ...
+            ValueError: the base divisor must be effective of degree 2
+        """
+        from .jacobi_inversion import _invert, _is_special
+        X, divisor = _invert(self, self._target(z, base))
+        if _is_special(X, divisor):
+            raise ValueError("the divisor is special, so it is not unique")
+        C = ComplexField(self._prec)
+        result = [(ZZ(m), [C(x) for x in X.coordinates(j, Q, max(n, 1))]) for j, Q, m, n in divisor]
+
+        def key(t):
+            return t[0], [(round(float(x.real()), 8), round(float(x.imag()), 8)) for x in t[1]]
+        return sorted(result, key=key)
+
+    def effective_divisor(self, D, base=None):
+        r"""
+        Return the effective divisor of degree `g` over `\QQ` in the class of a divisor plus a
+        base divisor.
+
+        See :mod:`modsym_gl2.jacobi_inversion`.
+
+        INPUT:
+
+        - ``D`` -- a divisor of degree zero over `\QQ`, see :meth:`__call__`, or a point of
+          `\CC^g` that is the image of such a divisor
+
+        - ``base`` -- an effective divisor `B` of degree `g` over `\QQ` (default: `g \infty`,
+          if the cusp `\infty` is a rational point)
+
+        OUTPUT: the divisor `F` such that `F - B` and `D` have the same image in `J(\CC)`, as a
+        formal sum of closed points with positive coefficients, see
+        :meth:`~modsym_gl2.group.GammaG_class.heegner_points`. It is proved that the points are
+        on the model, but the equation of the images is only checked numerically. An error is
+        raised if `F` is special, since then it is not unique, or if its points are not
+        recognized; then a larger precision can help.
+
+        A precision of `100` bits is enough for points of small degree and height.
+
+        EXAMPLES:
+
+        The divisor of `X_{\mathrm{sp}}^+(11)` that generates the torsion subgroup of `J(\QQ)`
+        has order five. It is supported on the cusps, and the cusps other than `\infty = (1 :
+        -1 : 0)` form a closed point of degree five. Its multiples plus `2 \infty` are
+        equivalent to sums of two rational points::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_sp_plus(11)
+            sage: (n, T), = G.mordell_weil_torsion(); n, T
+            (5, 5*(1 : -1 : 0) - {(-a^4 + 4*a^2 - 1 : 3*a^4 + 3*a^3 - 13*a^2 - 8*a + 1 : 1) | a^5 - a^4 - 4*a^3 + 3*a^2 + 3*a - 1 = 0})
+            sage: A = G.abel_jacobi_map(100)
+            sage: [A.effective_divisor(k*T) for k in range(1, 5)]
+            [(0 : -1 : 1) + (1 : -1 : 0), 2*(0 : -1 : 1), (0 : 0 : 1) + (1 : -3 : 1), (1 : 0 : 0) + (1 : -3 : 1)]
+
+        So `T` is equivalent to `(0 : -1 : 1) - \infty`. A point that is not the image of a
+        divisor over `\QQ`::
+
+            sage: A.effective_divisor(vector([0.1, 0.2]))
+            Traceback (most recent call last):
+            ...
+            ValueError: the points of the divisor could not be recognized over QQ, it may not be defined over QQ, or a larger precision is needed
+
+        TESTS::
+
+            sage: A = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]]).abel_jacobi_map()
+            sage: A.effective_divisor([])
+            Traceback (most recent call last):
+            ...
+            ValueError: the cusp at infinity is not a rational point, so a base divisor over QQ must be given
+        """
+        from .jacobi_inversion import _invert, _is_special, _recognize
+        if base is None and self._heegner._cusp_points()[0].degree() != 1:
+            raise ValueError("the cusp at infinity is not a rational point, so a base divisor over QQ must be given")
+        X, divisor = _invert(self, self._target(D, base))
+        if _is_special(X, divisor):
+            raise ValueError("the divisor is special, so it is not unique")
+        result = _recognize(X, divisor, self._prec)
+        if result is None:
+            raise ValueError("the points of the divisor could not be recognized over QQ, it may not be defined "
+                             "over QQ, or a larger precision is needed")
+        return FormalSum([(m, P) for m, P in result])
+
+    def division_points(self, D, n, base=None):
+        r"""
+        Return the divisors over `\QQ` whose classes divide the class of a divisor, numerically.
+
+        INPUT:
+
+        - ``D`` -- a divisor of degree zero over `\QQ`, see :meth:`__call__`, or a point of
+          `\CC^g` that is the image of such a divisor
+
+        - ``n`` -- a positive integer
+
+        - ``base`` -- an effective divisor `B` of degree `g` over `\QQ` (default: `g \infty`,
+          if the cusp `\infty` is a rational point)
+
+        OUTPUT: the list of the effective divisors `F` of degree `g` over `\QQ` such that `n (F
+        - B)` is equivalent to `D`, as in :meth:`effective_divisor`. So the classes of `F - B`
+        are the points `H` of `J(\QQ)` such that `n H` is the class of `D`. For `D = 0`, they
+        are the points of `J(\QQ)` of order dividing `n`.
+
+        We apply Jacobi inversion to the `n^{2g}` points `w` of `J(\CC)` such that `n w` is the
+        image of `D`. The points `w` in `J(\QQ)` give divisors over `\QQ`, and we recognize
+        them, see :meth:`effective_divisor`. This is only numerical evidence: a divisor over
+        `\QQ` whose points have a large height is missed if the precision of the map is too
+        small. An error is raised if one of the divisors is special, since then it is not
+        unique; another base divisor can help.
+
+        EXAMPLES:
+
+        The subgroup of `J(\QQ)` that is generated by `E` and `T` has finite index, and `T` has
+        order five. So `T = 2 \cdot 3T` is twice a point of `J(\QQ)`, and the result shows that
+        `3T + 2 \infty` is equivalent to `(0 : 0 : 1) + (1 : -3 : 1)`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_sp_plus(11)
+            sage: E, = G.mordell_weil_subgroup(); E
+            (1 : -3 : 1) - (1 : -1 : 0)
+            sage: (_, T), = G.mordell_weil_torsion()
+            sage: A = G.abel_jacobi_map(100)
+            sage: A.division_points(T, 2)
+            [(0 : 0 : 1) + (1 : -3 : 1)]
+
+        But `E` is not twice a point of `J(\QQ)`, and `J(\QQ)` has no points of order two. So
+        the index of the subgroup is odd, if no divisor is missed::
+
+            sage: A.division_points(E, 2), A.division_points([], 2)
+            ([], [2*(1 : -1 : 0)])
+
+        TESTS::
+
+            sage: A.division_points(T, 0)
+            Traceback (most recent call last):
+            ...
+            ValueError: n must be a positive integer
+        """
+        from .jacobi_inversion import _invert, _is_special, _recognize
+        n = ZZ(n)
+        if n <= 0:
+            raise ValueError("n must be a positive integer")
+        if base is None and self._heegner._cusp_points()[0].degree() != 1:
+            raise ValueError("the cusp at infinity is not a rational point, so a base divisor over QQ must be given")
+        g = self._genus
+        z = self._target(D, None)
+        b = self._target(vector(z.base_ring(), g), base)
+        P = self._group.period_matrix(self._bits)
+        tm = verbose(f"inverting the Abel-Jacobi map at {n**(2*g)} points")
+        result = []
+        for e in product(range(n), repeat=2*g):
+            X, divisor = _invert(self, (z + P * vector(ZZ, e)) / n + b)
+            if _is_special(X, divisor):
+                raise ValueError("one of the divisors is special, so it is not unique; another base divisor can help")
+            points = _recognize(X, divisor, self._prec)
+            if points is not None:
+                result.append(FormalSum(points))
+        verbose(f"found {plural(len(result), 'divisor')} over QQ", tm)
+        return result
+
+    def _target(self, z, base):
+        r"""
+        Return the image of the divisor that is searched by :meth:`jacobi_inversion`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: z = A._target(vector([0.1, 0.2]), [(1, Infinity), (1, Cusp(0))])
+            sage: max(abs(a - b) for a, b in zip(z, A(Cusp(0)) + vector([0.1, 0.2]))) < 1e-15
+            True
+        """
+        C = ComplexField(self._bits)
+        if isinstance(z, FreeModuleElement):
+            target = vector(C, list(z))
+            if len(target) != self._genus:
+                raise ValueError(f"the point must have {self._genus} coordinates")
+        else:
+            if sum(n * len(self._geometric_points(P)) for n, P in self._divisor(z)):
+                raise ValueError("the divisor must have degree zero")
+            target, = self._images([z])
+        if base is None:
+            return target
+        terms = self._divisor(base)
+        if any(n < 0 for n, _ in terms) or sum(n * len(self._geometric_points(P)) for n, P in terms) != self._genus:
+            raise ValueError(f"the base divisor must be effective of degree {self._genus}")
+        return target + self._images([base])[0]
+
+    @cached_method
+    def _charts(self, bits):
+        r"""
+        Return the object of :class:`~modsym_gl2.jacobi_inversion.Charts` with a given
+        precision.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: A._charts(64) is A._charts(64)
+            True
+        """
+        from .jacobi_inversion import Charts
+        return Charts(self, bits)
+
+    ###########################################################################
     # the computation of the images
     ###########################################################################
 
@@ -734,7 +1002,8 @@ class AbelJacobiMap(SageObject):
 
         OUTPUT: we scale the coordinates such that the coordinate of `P` with the largest
         absolute value becomes `1`, in both points, and return the largest absolute value of
-        the differences; ``+Infinity`` if this coordinate of `Q` is almost zero
+        the differences; ``+Infinity`` if this coordinate of `Q` is almost zero. On a
+        hyperelliptic model, we use only the coordinates `x` and `z`, whose weight is `1`.
 
         EXAMPLES::
 
@@ -750,14 +1019,21 @@ class AbelJacobiMap(SageObject):
             sage: A = Gamma_sp_plus(11).abel_jacobi_map()
             sage: A._distance([CC(2), CC(8), CC(2)], [CC(1), CC(1), CC(1)])
             0.000000000000000
+
+        So the coordinate `y` of a point near infinity can be much larger than `x`::
+
+            sage: A._distance([CC(1), CC(-1), CC(1e-7)], [CC(1e7), CC(-1e21), CC(1)])  # abs tol 1e-15
+            0.0
         """
         if self._heegner._hyperelliptic:
             weights = [1, self._genus + 1, 1]
             m = 0 if abs(P[0]) >= abs(P[2]) else 2
+            size = max(abs(Q[0]), abs(Q[2]))
         else:
             weights = [1] * len(P)
             m = max(range(len(P)), key=lambda i: abs(P[i]))
-        if abs(Q[m]) <= max(abs(x) for x in Q) * 2.0**-20:
+            size = max(abs(x) for x in Q)
+        if abs(Q[m]) <= size * 2.0**-20:
             return infinity
         return max(abs(x / P[m]**w - y / Q[m]**w) for x, y, w in zip(P, Q, weights))
 

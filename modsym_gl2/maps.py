@@ -170,153 +170,22 @@ from .modular_forms import CuspForms
 from .verbose import plural, quiet
 
 
-class ModularCurveMap(MapFromModularCurve):
+class MapToCurve(MapFromModularCurve):
     r"""
-    The map `X_G \to X_H` that belongs to a matrix `c` such that `c G c^{-1}` is contained in
-    `\pm H`.
+    Base class of the maps from a modular curve to a curve that are given by polynomials in
+    the coordinates of the model of the modular curve.
 
-    See :mod:`modsym_gl2.maps`. This class should not be used directly, use
-    :meth:`~modsym_gl2.group.GammaG_class.map_to`.
+    The codomain is a curve in a projective space, or a hyperelliptic curve in a weighted
+    projective plane. This class evaluates the maps and computes inverse images. See
+    :class:`ModularCurveMap` and :class:`~modsym_gl2.elliptic_curve_map.EllipticCurveMap`.
 
-    INPUT:
-
-    - ``domain``, ``codomain`` -- groups `G` and `H`, see :func:`~modsym_gl2.group.GammaG`;
-      their determinants must be all units, and their genera must be at least two
-
-    - ``c`` -- 4-tuple of integers modulo the level of `H`; it is not checked that `c G
-      c^{-1}` is contained in `\pm H`
-
-    - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if it is
-      not hyperelliptic
-
-    EXAMPLES::
-
-        sage: from modsym_gl2.all import *
-        sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23)); pi
-        Map from the modular curve of Congruence Subgroup Gamma0(46) to the modular curve of Congruence Subgroup Gamma0(23)
-        sage: pi.domain()
-        Hyperelliptic Curve over Rational Field defined by y^2 + (x^6 + x^5 + x^3 + 1)*y = -x^11 + x^10 + x^9 - 7*x^8 + 21*x^7 - 29*x^6 + 33*x^5 - 16*x^4 + 6*x^3 + 3*x^2 + 2*x - 2
-        sage: pi.codomain()
-        Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x + 1)*y = -2*x^5 - 3*x^2 + 2*x - 2
-
-    TESTS::
-
-        sage: TestSuite(pi).run()
+    The subclasses set the attributes ``_codomain``, the codomain; ``_target_hyperelliptic``,
+    whether it is a hyperelliptic curve; ``_weights``, the weights of its coordinates; and
+    ``_polynomials``, the coordinates of the image, which are polynomials with integral
+    coefficients in the coordinates of the model of the modular curve.
     """
     # whether the map does not change the j-invariants
-    _preserves_j = True
-
-    def __init__(self, domain, codomain, c, names='x'):
-        r"""
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: GammaG(Gamma0(22)).map_to(Gamma0(11))
-            Traceback (most recent call last):
-            ...
-            ValueError: the genus of the modular curve must be at least 2, it is 1
-        """
-        R = self._set_domain(domain, names)
-        self._codomain_group = codomain
-        self._matrix = c
-        scale = CuspForms(domain, 2).period() / CuspForms(codomain, 2).period()
-        self._set_codomain(R, codomain._model()[0], pullback_matrix(domain, codomain, c), scale)
-
-    def _set_codomain(self, R, codomain, A, scale=1):
-        r"""
-        Set the model of the codomain, and the polynomials that define the map.
-
-        INPUT:
-
-        - ``R`` -- the polynomial ring that is returned by ``_set_domain``
-
-        - ``codomain`` -- the model of the codomain, a projective curve or a hyperelliptic
-          curve over `\QQ`; its coordinates belong to cusp forms
-
-        - ``A`` -- rational matrix; its rows contain the pullbacks of the cusp forms of the
-          coordinates of the codomain, see :meth:`cusp_forms`
-
-        - ``scale`` -- rational number (default: `1`); the ratio `h/h'` of the widths of
-          the cusp infinity in the domain and in the codomain, if the Fourier expansions of
-          the cusp forms of the codomain are power series in `q_{h'}`
-
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: from modsym_gl2.maps import AtkinLehnerInvolution
-            sage: w = AtkinLehnerInvolution(GammaG(Gamma0(37)), 37)
-            sage: X = Gamma_ns_plus(13).canonical_model()
-            sage: w._set_codomain(w._equations[0].parent(), X, w.cusp_forms())
-            Traceback (most recent call last):
-            ...
-            ValueError: a hyperelliptic curve has no map to a curve of genus at least two that is not hyperelliptic
-        """
-        target_hyperelliptic = hasattr(codomain, 'hyperelliptic_polynomials')
-        if self._hyperelliptic and not target_hyperelliptic:
-            raise ValueError("a hyperelliptic curve has no map to a curve of genus at least "
-                             "two that is not hyperelliptic")
-        self._codomain = codomain
-        self._target_hyperelliptic = target_hyperelliptic
-        self._cusp_form_matrix = A
-        self._scale_factor = scale
-        n = A.nrows()
-        if not self._target_hyperelliptic:
-            self._weights = [1] * n
-            polynomials = self._linear_forms(A)
-        else:
-            self._weights = [1, n + 1, 1]
-            if self._hyperelliptic:
-                polynomials = self._hyperelliptic_polynomials(A)
-            else:
-                polynomials = self._canonical_polynomials(A)
-        self._polynomials = [R(f) for f in _integral_weighted(polynomials, self._weights)]
-
-    def _repr_(self):
-        r"""
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13))  # indirect doctest
-            Map from the modular curve of Congruence Subgroup Gamma_ns(13) to the modular curve of Congruence Subgroup Gamma_ns+(13)
-        """
-        return (f"Map from the modular curve of {self._group} to the modular curve of "
-                f"{self._codomain_group}")
-
-    def __eq__(self, other):
-        r"""
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
-            sage: pi, w = G.map_to(Gamma_sp_plus(11)), G.map_to(G, [1, 0, 0, 2])
-            sage: pi == loads(dumps(pi)), pi == w, w == G.map_to(G, [2, 0, 0, 1])
-            (True, False, True)
-        """
-        return (isinstance(other, ModularCurveMap) and self._group == other._group
-                and self._codomain_group == other._codomain_group
-                and self._cusp_form_matrix == other._cusp_form_matrix)
-
-    def __ne__(self, other):
-        r"""
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
-            sage: G.map_to(G) != G.map_to(G, [1, 0, 0, 2])
-            True
-        """
-        return not self == other
-
-    def __hash__(self):
-        r"""
-        TESTS::
-
-            sage: from modsym_gl2.all import *
-            sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23))
-            sage: hash(pi) == hash(loads(dumps(pi)))
-            True
-        """
-        return hash((ModularCurveMap, self._group, self._codomain_group))
+    _preserves_j = False
 
     def codomain(self):
         r"""
@@ -330,65 +199,6 @@ class ModularCurveMap(MapFromModularCurve):
             x0^3*x1 - x0*x1^3 + 2*x0^3*x2 - 2*x0^2*x1*x2 + 2*x0*x1^2*x2 - x1^3*x2 + x1^2*x2^2 - x0*x2^3
         """
         return self._codomain
-
-    def matrix(self):
-        r"""
-        Return the matrix `c` that defines this map.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
-            sage: G.map_to(G, [1, 0, 0, 2]).matrix()
-            [1 0]
-            [0 2]
-        """
-        from sage.matrix.matrix_space import MatrixSpace
-        return MatrixSpace(Zmod(self._codomain_group.level()), 2)(list(self._matrix))
-
-    def degree(self):
-        r"""
-        Return the degree of this map.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13)).degree()
-            2
-            sage: GammaG(Gamma0(46)).map_to(Gamma0(23)).degree()
-            3
-        """
-        return self._group.projective_index() // self._codomain_group.projective_index()
-
-    def cusp_forms(self):
-        r"""
-        Return the matrix of the pullback of differentials.
-
-        OUTPUT: a rational matrix `A`. Let `f_0, f_1, \ldots` and `f'_0, f'_1, \ldots` be the
-        cusp forms that belong to the coordinates of the models of `X_G` and `X_H`, see
-        :meth:`~modsym_gl2.group.GammaG_class.canonical_model` and
-        :meth:`~modsym_gl2.group.GammaG_class.hyperelliptic_model`. Then `f'_i * c = \sum_j
-        A_{ij} f_j`. So `A` gives the pullback of differentials from `X_H` to `X_G`.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: pi = Gamma_ns(13).map_to(Gamma_ns_plus(13))
-            sage: A = pi.cusp_forms(); A
-            [ 0  0 -2  0 -1  0  0  0]
-            [-2  1 -2  0 -1 -2 -1  0]
-            [ 0  0  0 -1 -1 -2  0 -2]
-
-        The Fourier expansions::
-
-            sage: X, T = Gamma_ns(13).canonical_model(transformation=True)
-            sage: Y, U = Gamma_ns_plus(13).canonical_model(transformation=True)
-            sage: f = T * vector(CuspForms(Gamma_ns(13), 2).q_expansion_basis(20))
-            sage: g = U * vector(CuspForms(Gamma_ns_plus(13), 2).q_expansion_basis(20))
-            sage: A * f == g
-            True
-        """
-        return self._cusp_form_matrix
 
     def defining_polynomials(self):
         r"""
@@ -424,165 +234,6 @@ class ModularCurveMap(MapFromModularCurve):
         else:
             S = self._curve.ambient_space().coordinate_ring()
         return [S(f) for f in self._polynomials]
-
-    ###########################################################################
-    # the polynomials
-    ###########################################################################
-
-    def _linear_forms(self, A):
-        r"""
-        Return the linear forms that are given by the rows of a matrix.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: pi = Gamma_ns(13).map_to(Gamma_ns_plus(13))
-            sage: pi._linear_forms(matrix(QQ, [[1, 2, 0, 0, 0, 0, 0, 0]]))
-            [x0 + 2*x1]
-        """
-        R = self._curve.ambient_space().coordinate_ring()
-        return [R.sum(a * x for a, x in zip(row, R.gens())) for row in A.rows()]
-
-    def _canonical_polynomials(self, A):
-        r"""
-        Return the polynomials that define the map from a modular curve that is not
-        hyperelliptic to a hyperelliptic modular curve.
-
-        INPUT:
-
-        - ``A`` -- the matrix that is returned by :meth:`cusp_forms`
-
-        OUTPUT: polynomials with rational coefficients, the coordinates `x, y, z` of the image
-
-        ALGORITHM:
-
-        See the section *Algorithm* in :mod:`modsym_gl2.maps`. The `y`-coordinate is a
-        section of the `(g' + 1)`-th power of the canonical sheaf, which has degree `n = (g' +
-        1)(2g - 2)`. So it is a polynomial of degree `g' + 1` in the coordinates, by the
-        theorem of Max Noether. If the Fourier coefficients of `q_h^0, \ldots, q_h^{n + g'
-        + 1}` of two such sections are equal, then they are equal.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
-            sage: pi = G.map_to(Gamma_sp_plus(11))
-            sage: x, y, z = pi._canonical_polynomials(pi.cusp_forms())
-            sage: x, z
-            (-x1, x0 - x1)
-        """
-        g, n = self._genus, A.nrows()
-        R = self._curve.ambient_space().coordinate_ring()
-        L = self._linear_forms(A)
-        # the degree of the polynomial y
-        k = n + 1
-        prec = k*(2*g - 1) + 1
-        C = CanonicalCoordinates(self._group, prec)
-        P = C._series
-        # the Fourier expansions of D*s*F_0 and D*s*F_1, where s*f_j are the forms of C
-        D = lcm([a.denominator() for a in A.row(0).list() + A.row(1).list()])
-        F0, F1 = (P._ring.sum(ZZ(D * a) * f for a, f in zip(A.row(i), C._forms)) for i in (0, 1))
-
-        def theta(f):
-            return P._ring([(i // P._size) * x for i, x in enumerate(f.list())])
-
-        V = P._multiply(F0, theta(F1)) - P._multiply(F1, theta(F0))
-        for _ in range(n - 2):
-            V = P._multiply(V, F0)
-        # V is (D*s)^n times F_0^(n - 2) * (F_0 * dF_1 - F_1 * dF_0)
-        basis = C.basis(k)
-        M = matrix(ZZ, [P._unpack(f) for _, f in basis])
-        t = vector(ZZ, P._unpack(V))
-        columns = quiet(M.change_ring(GF(PRIME)).pivots)()
-        if len(columns) != M.nrows():
-            raise ArithmeticError("the precision is too small, this is a bug")
-        x = M.matrix_from_columns(columns).change_ring(QQ).solve_left(
-            vector(QQ, [t[i] for i in columns]))
-        if x * M != t:
-            raise ArithmeticError("the y-coordinate is not a polynomial, this is a bug")
-        # the monomials of C are products of the forms s*f_j
-        Q = C._scale / D**n * R.sum(a * R.monomial(*m) for a, (m, _) in zip(x, basis))
-        m = self._scale()
-        h = self._codomain.hyperelliptic_polynomials()[1].padded_list(n + 2)
-        y = (Q / m - R.sum(a * L[1]**i * L[0]**(n + 1 - i) for i, a in enumerate(h))) / 2
-        return [L[1], y, L[0]]
-
-    def _hyperelliptic_polynomials(self, A):
-        r"""
-        Return the polynomials that define the map between two hyperelliptic modular curves.
-
-        INPUT:
-
-        - ``A`` -- the matrix that is returned by :meth:`cusp_forms`
-
-        OUTPUT: polynomials with rational coefficients in the coordinates `x, y, z` of `X_G`,
-        the coordinates of the image
-
-        ALGORITHM:
-
-        Let `g` and `g'` be the genera of `X_G` and `X_H`. Let `f_0, \ldots, f_{g - 1}` be the
-        cusp forms that belong to the coordinates of `X_G`, so that `f_i = f_0 x^i`, and let
-        `P_i = \sum_j A_{ij} x^j`. Then `F_i = f'_i * c = f_0 P_i(x)`. With `q_h \frac{dx}{dq_h}
-        = f_0 (2y + h(x))` and `W = P_1' P_0 - P_1 P_0'` the map is
-
-        .. MATH::
-
-            \left(P_1 : \frac{1}{2} \Bigl(\frac{1}{m} W (2y + h(x)) P_0^{g' - 2} - h'(P_1,
-            P_0)\Bigr) : P_0\right),
-
-        where `h'(x, z)` is the polynomial of degree `g' + 1` of `X_H`. All polynomials are
-        made homogeneous: `P_i` of degree `g - 1` and `W` of degree `2g - 4`.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23))
-            sage: pi._hyperelliptic_polynomials(pi.cusp_forms())
-            [-x^3 - x*z^2 - 2*z^3,
-             x^9 - x^8*z - x^6*z^3 - 2*x^5*z^4 + 10*x^4*z^5 - 6*x^3*z^6 + 13*x^2*z^7 - x*z^8 + 3*z^9 + x^3*y - 3*x^2*y*z - x*y*z^2 - 5*y*z^3,
-             -x^2*z + 2*x*z^2 - z^3]
-        """
-        g, n = self._genus, A.nrows()
-        R = PolynomialRing(QQ, 'x,y,z')
-        x, y, z = R.gens()
-        S = PolynomialRing(QQ, 't')
-        p0, p1 = (S(list(A.row(i))) for i in (0, 1))
-        W = p1.derivative() * p0 - p1 * p0.derivative()
-
-        def homogeneous(p, d):
-            return R.sum(a * x**i * z**(d - i) for i, a in enumerate(p.list()))
-
-        P0, P1 = homogeneous(p0, g - 1), homogeneous(p1, g - 1)
-        h = homogeneous(self._curve.hyperelliptic_polynomials()[1], g + 1)
-        h1 = self._codomain.hyperelliptic_polynomials()[1].padded_list(n + 2)
-        y1 = (homogeneous(W, 2*g - 4) * (2*y + h) * P0**(n - 2) / self._scale()
-              - R.sum(a * P1**i * P0**(n + 1 - i) for i, a in enumerate(h1))) / 2
-        # The map commutes with the hyperelliptic involutions. So its pullback is a
-        # homomorphism of the graded rings, and we can remove the common factor of P0 and P1.
-        # Then there are no base points.
-        D = P0.gcd(P1)
-        if D.degree() > 0:
-            E = D**(n + 1)
-            a, b = y1.coefficient({y: 0}), y1.coefficient({y: 1})
-            (a, r), (b, s) = a.quo_rem(E), b.quo_rem(E)
-            if r or s:
-                raise ArithmeticError("the y-coordinate is not a polynomial, this is a bug")
-            P0, P1, y1 = P0 // D, P1 // D, a + b*y
-        return [P1, y1, P0]
-
-    def _scale(self):
-        r"""
-        Return the quotient `m = h/h'` of the widths of the cusp infinity on `X_G` and `X_H`.
-
-        EXAMPLES::
-
-            sage: from modsym_gl2.all import *
-            sage: GammaG(Gamma0(46)).map_to(Gamma0(23))._scale()
-            1
-            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13))._scale()
-            1
-        """
-        return self._scale_factor
 
     ###########################################################################
     # evaluation
@@ -936,6 +587,373 @@ class ModularCurveMap(MapFromModularCurve):
         if not on_curve:
             raise ValueError("the point is not on the modular curve")
         return self._normalized(Q)
+
+
+class ModularCurveMap(MapToCurve):
+    r"""
+    The map `X_G \to X_H` that belongs to a matrix `c` such that `c G c^{-1}` is contained in
+    `\pm H`.
+
+    See :mod:`modsym_gl2.maps`. This class should not be used directly, use
+    :meth:`~modsym_gl2.group.GammaG_class.map_to`.
+
+    INPUT:
+
+    - ``domain``, ``codomain`` -- groups `G` and `H`, see :func:`~modsym_gl2.group.GammaG`;
+      their determinants must be all units, and their genera must be at least two
+
+    - ``c`` -- 4-tuple of integers modulo the level of `H`; it is not checked that `c G
+      c^{-1}` is contained in `\pm H`
+
+    - ``names`` -- string (default: ``'x'``); the names of the coordinates of `X_G`, if it is
+      not hyperelliptic
+
+    EXAMPLES::
+
+        sage: from modsym_gl2.all import *
+        sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23)); pi
+        Map from the modular curve of Congruence Subgroup Gamma0(46) to the modular curve of Congruence Subgroup Gamma0(23)
+        sage: pi.domain()
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^6 + x^5 + x^3 + 1)*y = -x^11 + x^10 + x^9 - 7*x^8 + 21*x^7 - 29*x^6 + 33*x^5 - 16*x^4 + 6*x^3 + 3*x^2 + 2*x - 2
+        sage: pi.codomain()
+        Hyperelliptic Curve over Rational Field defined by y^2 + (x^3 + x + 1)*y = -2*x^5 - 3*x^2 + 2*x - 2
+
+    TESTS::
+
+        sage: TestSuite(pi).run()
+    """
+    # whether the map does not change the j-invariants
+    _preserves_j = True
+
+    def __init__(self, domain, codomain, c, names='x'):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(22)).map_to(Gamma0(11))
+            Traceback (most recent call last):
+            ...
+            ValueError: the genus of the modular curve must be at least 2, it is 1
+        """
+        R = self._set_domain(domain, names)
+        self._codomain_group = codomain
+        self._matrix = c
+        scale = CuspForms(domain, 2).period() / CuspForms(codomain, 2).period()
+        self._set_codomain(R, codomain._model()[0], pullback_matrix(domain, codomain, c), scale)
+
+    def _set_codomain(self, R, codomain, A, scale=1):
+        r"""
+        Set the model of the codomain, and the polynomials that define the map.
+
+        INPUT:
+
+        - ``R`` -- the polynomial ring that is returned by ``_set_domain``
+
+        - ``codomain`` -- the model of the codomain, a projective curve or a hyperelliptic
+          curve over `\QQ`; its coordinates belong to cusp forms
+
+        - ``A`` -- rational matrix; its rows contain the pullbacks of the cusp forms of the
+          coordinates of the codomain, see :meth:`cusp_forms`
+
+        - ``scale`` -- rational number (default: `1`); the ratio `h/h'` of the widths of
+          the cusp infinity in the domain and in the codomain, if the Fourier expansions of
+          the cusp forms of the codomain are power series in `q_{h'}`
+
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: from modsym_gl2.maps import AtkinLehnerInvolution
+            sage: w = AtkinLehnerInvolution(GammaG(Gamma0(37)), 37)
+            sage: X = Gamma_ns_plus(13).canonical_model()
+            sage: w._set_codomain(w._equations[0].parent(), X, w.cusp_forms())
+            Traceback (most recent call last):
+            ...
+            ValueError: a hyperelliptic curve has no map to a curve of genus at least two that is not hyperelliptic
+        """
+        target_hyperelliptic = hasattr(codomain, 'hyperelliptic_polynomials')
+        if self._hyperelliptic and not target_hyperelliptic:
+            raise ValueError("a hyperelliptic curve has no map to a curve of genus at least "
+                             "two that is not hyperelliptic")
+        self._codomain = codomain
+        self._target_hyperelliptic = target_hyperelliptic
+        self._cusp_form_matrix = A
+        self._scale_factor = scale
+        n = A.nrows()
+        if not self._target_hyperelliptic:
+            self._weights = [1] * n
+            polynomials = self._linear_forms(A)
+        else:
+            self._weights = [1, n + 1, 1]
+            if self._hyperelliptic:
+                polynomials = self._hyperelliptic_polynomials(A)
+            else:
+                polynomials = self._canonical_polynomials(A)
+        self._polynomials = [R(f) for f in _integral_weighted(polynomials, self._weights)]
+
+    def _repr_(self):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13))  # indirect doctest
+            Map from the modular curve of Congruence Subgroup Gamma_ns(13) to the modular curve of Congruence Subgroup Gamma_ns+(13)
+        """
+        return (f"Map from the modular curve of {self._group} to the modular curve of "
+                f"{self._codomain_group}")
+
+    def __eq__(self, other):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: pi, w = G.map_to(Gamma_sp_plus(11)), G.map_to(G, [1, 0, 0, 2])
+            sage: pi == loads(dumps(pi)), pi == w, w == G.map_to(G, [2, 0, 0, 1])
+            (True, False, True)
+        """
+        return (isinstance(other, ModularCurveMap) and self._group == other._group
+                and self._codomain_group == other._codomain_group
+                and self._cusp_form_matrix == other._cusp_form_matrix)
+
+    def __ne__(self, other):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.map_to(G) != G.map_to(G, [1, 0, 0, 2])
+            True
+        """
+        return not self == other
+
+    def __hash__(self):
+        r"""
+        TESTS::
+
+            sage: from modsym_gl2.all import *
+            sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23))
+            sage: hash(pi) == hash(loads(dumps(pi)))
+            True
+        """
+        return hash((ModularCurveMap, self._group, self._codomain_group))
+
+    def matrix(self):
+        r"""
+        Return the matrix `c` that defines this map.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: G.map_to(G, [1, 0, 0, 2]).matrix()
+            [1 0]
+            [0 2]
+        """
+        from sage.matrix.matrix_space import MatrixSpace
+        return MatrixSpace(Zmod(self._codomain_group.level()), 2)(list(self._matrix))
+
+    def degree(self):
+        r"""
+        Return the degree of this map.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13)).degree()
+            2
+            sage: GammaG(Gamma0(46)).map_to(Gamma0(23)).degree()
+            3
+        """
+        return self._group.projective_index() // self._codomain_group.projective_index()
+
+    def cusp_forms(self):
+        r"""
+        Return the matrix of the pullback of differentials.
+
+        OUTPUT: a rational matrix `A`. Let `f_0, f_1, \ldots` and `f'_0, f'_1, \ldots` be the
+        cusp forms that belong to the coordinates of the models of `X_G` and `X_H`, see
+        :meth:`~modsym_gl2.group.GammaG_class.canonical_model` and
+        :meth:`~modsym_gl2.group.GammaG_class.hyperelliptic_model`. Then `f'_i * c = \sum_j
+        A_{ij} f_j`. So `A` gives the pullback of differentials from `X_H` to `X_G`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: pi = Gamma_ns(13).map_to(Gamma_ns_plus(13))
+            sage: A = pi.cusp_forms(); A
+            [ 0  0 -2  0 -1  0  0  0]
+            [-2  1 -2  0 -1 -2 -1  0]
+            [ 0  0  0 -1 -1 -2  0 -2]
+
+        The Fourier expansions::
+
+            sage: X, T = Gamma_ns(13).canonical_model(transformation=True)
+            sage: Y, U = Gamma_ns_plus(13).canonical_model(transformation=True)
+            sage: f = T * vector(CuspForms(Gamma_ns(13), 2).q_expansion_basis(20))
+            sage: g = U * vector(CuspForms(Gamma_ns_plus(13), 2).q_expansion_basis(20))
+            sage: A * f == g
+            True
+        """
+        return self._cusp_form_matrix
+
+    ###########################################################################
+    # the polynomials
+    ###########################################################################
+
+    def _linear_forms(self, A):
+        r"""
+        Return the linear forms that are given by the rows of a matrix.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: pi = Gamma_ns(13).map_to(Gamma_ns_plus(13))
+            sage: pi._linear_forms(matrix(QQ, [[1, 2, 0, 0, 0, 0, 0, 0]]))
+            [x0 + 2*x1]
+        """
+        R = self._curve.ambient_space().coordinate_ring()
+        return [R.sum(a * x for a, x in zip(row, R.gens())) for row in A.rows()]
+
+    def _canonical_polynomials(self, A):
+        r"""
+        Return the polynomials that define the map from a modular curve that is not
+        hyperelliptic to a hyperelliptic modular curve.
+
+        INPUT:
+
+        - ``A`` -- the matrix that is returned by :meth:`cusp_forms`
+
+        OUTPUT: polynomials with rational coefficients, the coordinates `x, y, z` of the image
+
+        ALGORITHM:
+
+        See the section *Algorithm* in :mod:`modsym_gl2.maps`. The `y`-coordinate is a
+        section of the `(g' + 1)`-th power of the canonical sheaf, which has degree `n = (g' +
+        1)(2g - 2)`. So it is a polynomial of degree `g' + 1` in the coordinates, by the
+        theorem of Max Noether. If the Fourier coefficients of `q_h^0, \ldots, q_h^{n + g'
+        + 1}` of two such sections are equal, then they are equal.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: pi = G.map_to(Gamma_sp_plus(11))
+            sage: x, y, z = pi._canonical_polynomials(pi.cusp_forms())
+            sage: x, z
+            (-x1, x0 - x1)
+        """
+        g, n = self._genus, A.nrows()
+        R = self._curve.ambient_space().coordinate_ring()
+        L = self._linear_forms(A)
+        # the degree of the polynomial y
+        k = n + 1
+        prec = k*(2*g - 1) + 1
+        C = CanonicalCoordinates(self._group, prec)
+        P = C._series
+        # the Fourier expansions of D*s*F_0 and D*s*F_1, where s*f_j are the forms of C
+        D = lcm([a.denominator() for a in A.row(0).list() + A.row(1).list()])
+        F0, F1 = (P._ring.sum(ZZ(D * a) * f for a, f in zip(A.row(i), C._forms)) for i in (0, 1))
+
+        def theta(f):
+            return P._ring([(i // P._size) * x for i, x in enumerate(f.list())])
+
+        V = P._multiply(F0, theta(F1)) - P._multiply(F1, theta(F0))
+        for _ in range(n - 2):
+            V = P._multiply(V, F0)
+        # V is (D*s)^n times F_0^(n - 2) * (F_0 * dF_1 - F_1 * dF_0)
+        basis = C.basis(k)
+        M = matrix(ZZ, [P._unpack(f) for _, f in basis])
+        t = vector(ZZ, P._unpack(V))
+        columns = quiet(M.change_ring(GF(PRIME)).pivots)()
+        if len(columns) != M.nrows():
+            raise ArithmeticError("the precision is too small, this is a bug")
+        x = M.matrix_from_columns(columns).change_ring(QQ).solve_left(
+            vector(QQ, [t[i] for i in columns]))
+        if x * M != t:
+            raise ArithmeticError("the y-coordinate is not a polynomial, this is a bug")
+        # the monomials of C are products of the forms s*f_j
+        Q = C._scale / D**n * R.sum(a * R.monomial(*m) for a, (m, _) in zip(x, basis))
+        m = self._scale()
+        h = self._codomain.hyperelliptic_polynomials()[1].padded_list(n + 2)
+        y = (Q / m - R.sum(a * L[1]**i * L[0]**(n + 1 - i) for i, a in enumerate(h))) / 2
+        return [L[1], y, L[0]]
+
+    def _hyperelliptic_polynomials(self, A):
+        r"""
+        Return the polynomials that define the map between two hyperelliptic modular curves.
+
+        INPUT:
+
+        - ``A`` -- the matrix that is returned by :meth:`cusp_forms`
+
+        OUTPUT: polynomials with rational coefficients in the coordinates `x, y, z` of `X_G`,
+        the coordinates of the image
+
+        ALGORITHM:
+
+        Let `g` and `g'` be the genera of `X_G` and `X_H`. Let `f_0, \ldots, f_{g - 1}` be the
+        cusp forms that belong to the coordinates of `X_G`, so that `f_i = f_0 x^i`, and let
+        `P_i = \sum_j A_{ij} x^j`. Then `F_i = f'_i * c = f_0 P_i(x)`. With `q_h \frac{dx}{dq_h}
+        = f_0 (2y + h(x))` and `W = P_1' P_0 - P_1 P_0'` the map is
+
+        .. MATH::
+
+            \left(P_1 : \frac{1}{2} \Bigl(\frac{1}{m} W (2y + h(x)) P_0^{g' - 2} - h'(P_1,
+            P_0)\Bigr) : P_0\right),
+
+        where `h'(x, z)` is the polynomial of degree `g' + 1` of `X_H`. All polynomials are
+        made homogeneous: `P_i` of degree `g - 1` and `W` of degree `2g - 4`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: pi = GammaG(Gamma0(46)).map_to(Gamma0(23))
+            sage: pi._hyperelliptic_polynomials(pi.cusp_forms())
+            [-x^3 - x*z^2 - 2*z^3,
+             x^9 - x^8*z - x^6*z^3 - 2*x^5*z^4 + 10*x^4*z^5 - 6*x^3*z^6 + 13*x^2*z^7 - x*z^8 + 3*z^9 + x^3*y - 3*x^2*y*z - x*y*z^2 - 5*y*z^3,
+             -x^2*z + 2*x*z^2 - z^3]
+        """
+        g, n = self._genus, A.nrows()
+        R = PolynomialRing(QQ, 'x,y,z')
+        x, y, z = R.gens()
+        S = PolynomialRing(QQ, 't')
+        p0, p1 = (S(list(A.row(i))) for i in (0, 1))
+        W = p1.derivative() * p0 - p1 * p0.derivative()
+
+        def homogeneous(p, d):
+            return R.sum(a * x**i * z**(d - i) for i, a in enumerate(p.list()))
+
+        P0, P1 = homogeneous(p0, g - 1), homogeneous(p1, g - 1)
+        h = homogeneous(self._curve.hyperelliptic_polynomials()[1], g + 1)
+        h1 = self._codomain.hyperelliptic_polynomials()[1].padded_list(n + 2)
+        y1 = (homogeneous(W, 2*g - 4) * (2*y + h) * P0**(n - 2) / self._scale()
+              - R.sum(a * P1**i * P0**(n + 1 - i) for i, a in enumerate(h1))) / 2
+        # The map commutes with the hyperelliptic involutions. So its pullback is a
+        # homomorphism of the graded rings, and we can remove the common factor of P0 and P1.
+        # Then there are no base points.
+        D = P0.gcd(P1)
+        if D.degree() > 0:
+            E = D**(n + 1)
+            a, b = y1.coefficient({y: 0}), y1.coefficient({y: 1})
+            (a, r), (b, s) = a.quo_rem(E), b.quo_rem(E)
+            if r or s:
+                raise ArithmeticError("the y-coordinate is not a polynomial, this is a bug")
+            P0, P1, y1 = P0 // D, P1 // D, a + b*y
+        return [P1, y1, P0]
+
+    def _scale(self):
+        r"""
+        Return the quotient `m = h/h'` of the widths of the cusp infinity on `X_G` and `X_H`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: GammaG(Gamma0(46)).map_to(Gamma0(23))._scale()
+            1
+            sage: Gamma_ns(13).map_to(Gamma_ns_plus(13))._scale()
+            1
+        """
+        return self._scale_factor
 
 
 class AtkinLehnerInvolution(ModularCurveMap):

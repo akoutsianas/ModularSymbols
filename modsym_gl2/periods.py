@@ -76,6 +76,7 @@ those of the model::
 
 from math import ceil, log2, pi, sqrt
 
+from sage.combinat.permutation import Permutation
 from sage.matrix.constructor import matrix
 from sage.misc.verbose import verbose
 from sage.rings.complex_mpfr import ComplexField
@@ -175,6 +176,77 @@ def _homology_basis(M):
     B = M.cuspidal_submodule().integral_structure().basis_matrix()
     d = B.denominator()
     return (d * B).change_ring(ZZ).LLL().change_ring(QQ) / d
+
+
+def intersection_matrix(group):
+    r"""
+    Return the intersection numbers of the cycles of :func:`period_matrix`.
+
+    INPUT:
+
+    - ``group`` -- a group, see :func:`~modsym_gl2.group.GammaG`; its determinants must be
+      all units, and the genus `g` of `X_G` must be at least two
+
+    OUTPUT: an antisymmetric integral matrix `E` with `2g` rows and determinant `1`. Its entry
+    in row `j` and column `k` is the intersection number of the cycles `\gamma_j` and
+    `\gamma_k`.
+
+    The orientation is the one for which the bilinear relations of Riemann are `P E^{-1} P^T
+    = 0` and `-i P E^{-1} \bar{P}^T = H`, where `P` is the period matrix and the entry of `H` in
+    row `j` and column `k` is `\int_{X_G} i \omega_j \wedge \bar\omega_k`. So `H` is hermitian
+    and positive definite.
+
+    ALGORITHM:
+
+    The paths `x\{0, \infty\}`, for the cosets `x` of `\pm\Gamma_G` in `\SL_2(\ZZ)`, are the
+    edges of a graph on `X_G`, whose vertices are the cusps. The edges at the cusp `x(0)` are
+    those of `x, xU, xU^2, \ldots`, in clockwise order, where `U = \left(\begin{smallmatrix} 1
+    & 0 \\ 1 & 1 \end{smallmatrix}\right)`. If two cycles leave the cusp along these edges with
+    the multiplicities `a_i` and `b_i`, which are negative if they arrive there, then the cusp
+    contributes `\sum_{i < j} (a_j b_i - a_i b_j)/2` to their intersection number.
+
+    EXAMPLES:
+
+    The curve `X_{\mathrm{sp}}^+(11)` has genus two::
+
+        sage: from modsym_gl2.all import *
+        sage: from modsym_gl2.periods import intersection_matrix
+        sage: G = Gamma_sp_plus(11)
+        sage: E = intersection_matrix(G); E
+        [ 0  0  0 -1]
+        [ 0  0 -1  0]
+        [ 0  1  0  1]
+        [ 1  0 -1  0]
+        sage: E.det(), E.is_skew_symmetric()
+        (1, True)
+
+    The bilinear relations of Riemann::
+
+        sage: P = G.period_matrix(100)
+        sage: max(abs(a) for a in (P * E.inverse() * P.transpose()).list()) < 1e-25
+        True
+        sage: H = -I * P * E.inverse() * P.conjugate_transpose()
+        sage: H[0, 0].real() > 0, H.det().real() > 0, abs(H[0, 1] - H[1, 0].conjugate()) < 1e-25
+        (True, True, True)
+    """
+    M = group.modular_symbols()
+    C = _homology_basis(M)
+    H = group.to_even_subgroup()
+    S, U = ([H.coset_index(x.matrix() * g) for x in H.coset_reps()]
+            for g in (matrix(ZZ, 2, [0, -1, 1, 0]), matrix(ZZ, 2, [1, 0, 1, 1])))
+    # the multiplicities of the edges in the cycles
+    A = matrix(QQ, C.nrows(), H.index())
+    for x, column in zip(M.manin_symbols_basis(), C.columns()):
+        # the edge of xS is the edge of x in the opposite direction
+        j = H.coset_index(x.lift_to_sl2z())
+        A.set_column(j, A.column(j) + column)
+        A.set_column(S[j], A.column(S[j]) - column)
+    E = matrix(QQ, C.nrows())
+    for cusp in Permutation([j + 1 for j in U]).to_cycles():
+        B = A.matrix_from_columns([j - 1 for j in cusp])
+        X = B * matrix(QQ, len(cusp), lambda i, j: i < j) * B.transpose()
+        E += (X.transpose() - X) / 2
+    return E.change_ring(ZZ)
 
 
 def _manin_integrals(H, symbols, bits):

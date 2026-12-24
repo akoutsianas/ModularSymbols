@@ -1829,6 +1829,89 @@ class GammaG_class(CongruenceSubgroupBase):
         from .abel_jacobi import AbelJacobiMap
         return AbelJacobiMap(self, prec)
 
+    def elliptic_curve_map(self, differential, base_point=None):
+        r"""
+        Return the map from the modular curve `X_G` to an elliptic curve that belongs to a
+        differential.
+
+        Let `\omega` be a holomorphic differential whose periods generate a lattice `L` of rank
+        two, for example `f \, dq/q` for a newform `f` with rational coefficients. The map is
+        `P \mapsto \int_{P_0}^P \omega` modulo `L`, and `\CC/L` is identified with the minimal
+        model of an elliptic curve over `\QQ`. The determinants of `G` must be all units, and
+        the genus must be at least two. See :mod:`modsym_gl2.elliptic_curve_map`.
+
+        INPUT:
+
+        - ``differential`` -- a holomorphic differential on `X_G`, see
+          :meth:`holomorphic_differentials`, or the vector of its coordinates
+
+        - ``base_point`` -- a rational point `P_0` of the model (default: the cusp at
+          infinity, if it is a rational point); its image is the origin
+
+        OUTPUT: the map, see :class:`~modsym_gl2.elliptic_curve_map.EllipticCurveMap`. It is
+        given by three forms in the coordinates of the model, and it is proved that it is the
+        map above. Its method ``rational_points`` returns all rational points of `X_G`, if
+        the elliptic curve has rank zero.
+
+        EXAMPLES:
+
+        The canonical model of `X_{\mathrm{sp}}(8)` is a plane quartic. Its Jacobian is
+        isogenous to the product of the elliptic curves 64a and 32a, where 32a has
+        multiplicity two::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_sp(8)
+            sage: D = G.holomorphic_differentials()
+            sage: [(V.dimension(), V.newform().level()) for V in D.decomposition()]
+            [(1, 64), (2, 32)]
+
+        The map to the elliptic curve of the first factor has degree two::
+
+            sage: w, = D.decomposition()[0].basis()
+            sage: phi = G.elliptic_curve_map(w); phi
+            Map from the modular curve of Congruence Subgroup Gamma_sp(8) to Elliptic Curve defined by y^2 = x^3 - 4*x over Rational Field
+            sage: phi.degree(), phi.codomain().label()
+            (2, '64a1')
+
+        The curve 64a1 has rank zero and four rational points. So the rational points of
+        `X_{\mathrm{sp}}(8)` are those in their inverse images. They are the four rational
+        cusps::
+
+            sage: E = phi.codomain()
+            sage: E.rank(), E.torsion_order()
+            (0, 4)
+            sage: points = phi.rational_points(); points
+            [(-2 : 2 : 1), (0 : 0 : 1), (0 : 1 : 0), (2 : 2 : 1)]
+            sage: [phi(P) for P in points]
+            [(2 : 0 : 1), (0 : 1 : 0), (0 : 1 : 0), (2 : 0 : 1)]
+            sage: j = G.j_map()
+            sage: [j(P) for P in points]
+            [+Infinity, +Infinity, +Infinity, +Infinity]
+
+        TESTS::
+
+            sage: G.elliptic_curve_map([1, 2])
+            Traceback (most recent call last):
+            ...
+            ValueError: the differential must have 3 coordinates
+            sage: H = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
+            sage: H.elliptic_curve_map([1, 0, 0, 0, 0, 0])
+            Traceback (most recent call last):
+            ...
+            ValueError: the cusp at infinity is not a rational point, so a rational base point must be given
+            sage: G.elliptic_curve_map(H.holomorphic_differentials().basis()[0])
+            Traceback (most recent call last):
+            ...
+            ValueError: the differential must be a differential on this modular curve
+        """
+        from .differentials import HolomorphicDifferential
+        from .elliptic_curve_map import EllipticCurveMap
+        if not isinstance(differential, HolomorphicDifferential):
+            differential = self.holomorphic_differentials()(differential)
+        elif differential.parent().group() != self:
+            raise ValueError("the differential must be a differential on this modular curve")
+        return EllipticCurveMap(differential, base_point)
+
     def rational_points(self, bound, algorithm=None, field=None, **kwds):
         r"""
         Return the rational points of the model of the modular curve `X_G` whose height is at

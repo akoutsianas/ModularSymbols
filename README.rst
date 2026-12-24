@@ -22,7 +22,12 @@ modulo N is in G. The package computes
   proofs that a prime number does not divide the index of a subgroup;
 
 - the period matrix of the Jacobian of X_G, with any precision, a basis of the homology
-  group H₁(X_G, ℤ), and the Abel–Jacobi map, which finds relations between divisors in J(ℂ);
+  group H₁(X_G, ℤ) and its intersection numbers, the Abel–Jacobi map, which finds relations
+  between divisors in J(ℂ), and the maps X_G → E to elliptic curves that are quotients of the
+  Jacobian, which give all rational points of X_G if E(ℚ) is finite;
+
+- Jacobi inversion, which finds the effective divisor of degree g in a class of J(ℚ) plus a
+  base divisor, with points of any degree, and the points H of J(ℚ) with nH = D;
 
 - local expansions of the holomorphic differentials at points, their p-adic integrals in
   residue discs, the bounds of Chabauty, Coleman and Strassmann for the numbers of rational
@@ -1388,6 +1393,15 @@ H P = P Bᵗ, where Bᵗ is the transpose of B. This tests the whole matrix::
     sage: max(abs(a) for a in (H * P - P * B.transpose()).list()) < 1e-25
     True
 
+The function ``intersection_matrix`` returns the intersection numbers of the cycles. With
+them, the bilinear relations of Riemann hold, for example P E⁻¹ Pᵗ = 0::
+
+    sage: from modsym_gl2.periods import intersection_matrix
+    sage: E = intersection_matrix(G); E.det(), E.is_skew_symmetric()
+    (1, True)
+    sage: max(abs(a) for a in (P * E.inverse() * P.transpose()).list()) < 1e-25
+    True
+
 The error of each entry is about 2^-prec, where prec is the precision. This is not proved,
 since the number of terms of the Fourier expansions is chosen with an estimate of the size
 of the coefficients. The genus must be at least two.
@@ -1436,6 +1450,146 @@ theorem of Ogg says::
 
 The images have an error of about 2^-prec, where prec is the precision in bits; the default is
 53. As for the period matrices, this is not proved. The genus must be at least two.
+
+
+Maps to elliptic curves
+-----------------------
+
+Let ω be a holomorphic differential whose periods generate a lattice L of rank two, for
+example f dq/q for a newform f with rational coefficients. Then ℂ/L is an elliptic curve E
+over ℚ, a quotient of the Jacobian. If P₀ is a rational point of X_G, then the map
+P ↦ ∫ ω, from P₀ to P, modulo L, is a morphism φ: X_G → E over ℚ. The method
+``elliptic_curve_map`` returns it, with the minimal model of E as its codomain. The base
+point is the cusp ∞ by default. Like the maps between modular curves, φ is given by forms
+(U : V : W) in the coordinates of the model. It can be evaluated at points over number fields
+and at closed points, and it computes inverse images.
+
+The Jacobian of X_sp⁺(11) is isogenous to the product of two elliptic curves, of the
+conductors 11 and 121. Their newforms belong to the differentials (1 + x) dx/(2y + h) and
+(1 - x) dx/(2y + h) of the model y² + h y = f::
+
+    sage: H = Gamma_sp_plus(11)
+    sage: for V in H.holomorphic_differentials().decomposition():
+    ....:     print(V.newform().level(), V.basis())
+    11 [((x + 1)/(x^3 + x^2 + x + 2*y + 1)) d(x)]
+    121 [((-x + 1)/(x^3 + x^2 + x + 2*y + 1)) d(x)]
+
+The map to the first curve has degree two. The pullback of the invariant differential
+dx/(2y + a₁x + a₃) of E is c ω for a rational number c, which the method ``differential``
+includes; here c = 1. The curve is 11a3, and not the optimal curve 11a1 of X₀(11)::
+
+    sage: phi = H.elliptic_curve_map([1, 1]); phi
+    Map from the modular curve of Congruence Subgroup Gamma_sp+(11) to Elliptic Curve defined by y^2 + y = x^3 - x^2 over Rational Field
+    sage: E = phi.codomain(); E.label(), phi.degree()
+    ('11a3', 2)
+    sage: phi.differential() == H.holomorphic_differentials()([1, 1])
+    True
+    sage: phi.defining_polynomials()
+    [-x^4 + 3*x^3*z - 5*x^2*z^2 + 3*x*z^3 - x*y + y*z,
+     3*x^3*z - 6*x^2*z^2 + 3*x*z^3 - z^4 + x*y - y*z,
+     -x^4 + 2*x^3*z - 2*x^2*z^2 + 2*x*z^3 - x*y + y*z]
+
+The group E(ℚ) has order five. So every rational point of X_sp⁺(11) is in one of five
+fibres, and the method ``rational_points`` computes them. They contain the six points that
+a search by height finds, so these are all rational points of X_sp⁺(11)::
+
+    sage: E.rank(), E.torsion_order()
+    (0, 5)
+    sage: points = phi.rational_points(); points
+    [(1 : -1 : 0), (1 : 0 : 0), (0 : -1 : 1), (0 : 0 : 1), (1 : -3 : 1), (1 : -1 : 1)]
+    sage: points == H.rational_points(10)
+    True
+    sage: [phi(P) for P in points]
+    [(0 : 1 : 0), (1 : 0 : 1), (1 : 0 : 1), (0 : 1 : 0), (0 : -1 : 1), (0 : -1 : 1)]
+
+Every rational point of X_{D₁₀}(11) maps to one of them under the double cover
+X_{D₁₀}(11) → X_sp⁺(11) of `Maps between modular curves`_, and their inverse images are
+points of degree two. This is a second proof that X_{D₁₀}(11) has no rational points::
+
+    sage: pi = G.map_to(H)
+    sage: [P.degree() for Q in points for P in pi.inverse_image(Q)]
+    [2, 2, 2, 2, 2, 2]
+
+The other curve, 121b1, has rank one. The fibres of its map ψ over the multiples nQ of the
+generator Q are divisors of degree two over ℚ, and since X_sp⁺(11) has only six rational
+points, almost all of them are points of degree two. Only the fibre over -Q is a fibre of
+the hyperelliptic map, with x = -1, since ψ(P) + ψ(ιP) = ψ(1 : 0 : 0) = -2Q for the
+hyperelliptic involution ι. Over 2Q the map ψ ramifies, at a zero of (1 - x) dx/(2y + h)::
+
+    sage: psi = H.elliptic_curve_map([1, -1]); F = psi.codomain()
+    sage: F.label(), F.rank(), F.torsion_order()
+    ('121b1', 1, 1)
+    sage: Q, = F.gens()
+    sage: for n in [1, -1, 2]:
+    ....:     print(n*Q, psi.inverse_image(n*Q))
+    (4 : 5 : 1) [{(-1/2*a + 2 : 9/2*a - 16 : 1) | a^2 - a - 8 = 0}]
+    (4 : -6 : 1) [{(-1 : a : 1) | a^2 - 11 = 0}]
+    (2 : 0 : 1) [(1 : -3 : 1)]
+    sage: psi(points[1]) == -2*Q
+    True
+
+The forms U, V, W are proved: the equation of E holds for them on the model, and the
+pullback of dx/(2y + a₁x + a₃) agrees with c ω at the base point to an order that forces
+equality. So φ is a morphism to E, and the result of ``rational_points`` is proved, since
+E(ℚ) and the fibres are computed exactly. That E is ℂ/L, and not an elliptic curve that is
+isogenous to it, and the degree of φ are computed from the periods with 128 or 256 bits. The
+base point must be a rational point; X_{D₁₀}(11) has none, so we used X_sp⁺(11) above. The
+genus must be at least two.
+
+
+Jacobi inversion
+----------------
+
+Let g be the genus of X_G, and let B be an effective divisor of degree g over ℚ, by default
+g∞ if the cusp ∞ is a rational point. By the theorem of Jacobi, every divisor D of degree zero
+is equivalent to F - B for an effective divisor F of degree g. If F is not special, then it is
+unique, and so it is defined over ℚ, since its conjugates are equivalent to D + B too. The
+method ``effective_divisor`` of the Abel–Jacobi map finds F. It follows a path of divisors
+whose images in J(ℂ) tend to the image of D + B, and recognizes the coordinates of the points
+of F as algebraic numbers. On X₀(43), the divisors E and T generate a subgroup of J(ℚ) of
+finite index, and the classes of E + 3∞, T + 3∞ and E + T + 3∞ contain points of degrees one,
+two and three::
+
+    sage: G = GammaG(Gamma0(43))
+    sage: E, = G.mordell_weil_subgroup(); E
+    (-3/2 : 1 : 1) - (0 : 1 : 0)
+    sage: (n, T), = G.mordell_weil_torsion(); n, T
+    (7, (0 : 1 : 0) - (0 : 0 : 1))
+    sage: A = G.abel_jacobi_map(100)
+    sage: A.effective_divisor(E)
+    (-3/2 : 1 : 1) + 2*(0 : 1 : 0)
+    sage: A.effective_divisor(T)
+    (-3/2 : 1 : 1) + {(1 : 1/2*a - 1 : 1) | a^2 - a + 18 = 0}
+    sage: A.effective_divisor(E + T)
+    {(-1/172*a^2 + 11/172*a - 19/86 : 3/215*a^2 + 2/43*a - 3/43 : 1) | a^3 - a^2 + 100*a + 380 = 0}
+
+The point of degree two is (1 : (-3 ± √-71)/4 : 1). The option ``base`` sets B. The method
+``jacobi_inversion`` returns F over ℂ, as a list of multiplicities and coordinates, and it
+accepts any point of ℂ^g::
+
+    sage: D = A.jacobi_inversion(A(E) / 2); [m for m, _ in D]
+    [1, 1, 1]
+
+The method ``division_points`` finds the points H of J(ℚ) with nH = D. It applies Jacobi
+inversion to the n^{2g} points w of J(ℂ) with nw = A(D), and keeps the divisors over ℚ. This
+gives numerical evidence on saturation. On X_sp⁺(11), the subgroup of J(ℚ) that E and T
+generate is saturated at 3, 5, 7, 11 and 13, but the method ``is_mordell_weil_saturated`` does
+not decide 2. Since T has order five, T = 2·3T is twice a point. But E is not, and J(ℚ) has no
+points of order two, so the index of the subgroup is odd::
+
+    sage: G = Gamma_sp_plus(11)
+    sage: E, = G.mordell_weil_subgroup(); (_, T), = G.mordell_weil_torsion()
+    sage: [ell for ell in primes(14) if G.is_mordell_weil_saturated(ell)]
+    [3, 5, 7, 11, 13]
+    sage: A = G.abel_jacobi_map(100)
+    sage: A.division_points(T, 2), A.division_points(E, 2), A.division_points([], 2)
+    ([(0 : 0 : 1) + (1 : -3 : 1)], [], [2*(1 : -1 : 0)])
+
+The points of the results are proved to lie on the model, since their coordinates are checked
+exactly. That F - B is equivalent to D is computed numerically, as the Abel–Jacobi map, and so
+are the uniqueness of F and the divisors that ``division_points`` does not find: a divisor
+whose points have a large height needs a larger precision. A precision of 100 bits is enough
+for points of small degree and height.
 
 
 Use cases
@@ -1750,6 +1904,11 @@ What you should know
   precision helps. The methods ``mordell_weil_torsion`` and ``is_mordell_weil_saturated``
   give proofs.
 
+- Jacobi inversion is numerical too. The points of the divisors that ``effective_divisor``
+  and ``division_points`` return are proved to lie on the model, but not that their classes
+  are the right ones, and ``division_points`` can miss a divisor whose points have a large
+  height. The effective divisor must not be special; then another base divisor can help.
+
 - The method ``rational_points`` searches on the model of ``canonical_model`` or
   ``hyperelliptic_model``, and the height depends on the model. On a canonical model in ℙⁿ,
   where n = g - 1, the running time grows like B^(2/n), so the bound can be much larger for
@@ -1813,6 +1972,15 @@ The Abel–Jacobi map must map the divisors of rational functions to zero, and t
 that it finds between rational points must hold in the groups J(𝔽_p). The images of the
 points of the upper half plane are compared with the integrals of the Fourier expansions at
 ∞, and they must not change under Γ_G.
+The maps to elliptic curves are compared with the Abel–Jacobi map, at rational points and at
+the traces of Heegner points of degree two. A change of the base point must translate them,
+the pullback of the invariant differential must be c ω at all rational points, and the
+degrees, the rational points and the fibres are compared with the modular degrees, with
+searches by height and with the inverse images of points of degree two.
+The Jacobi inversion must give back the points of random divisors, and the expected effective
+divisors in the classes of known divisors, with multiple points, cusps, elliptic points and
+points of degrees two and three. Their images must be the images of the classes, also for
+another base divisor, and the halves of the torsion are compared with its multiples.
 
 
 Files
@@ -1859,10 +2027,17 @@ Files
     subgroups of finite index, and their saturation
 
 ``periods.py``
-    the period matrix of the Jacobian of a modular curve
+    the period matrix of the Jacobian of a modular curve, and the intersection numbers of
+    the cycles
 
 ``abel_jacobi.py``
     the Abel–Jacobi map
+
+``elliptic_curve_map.py``
+    maps from modular curves to elliptic curves
+
+``jacobi_inversion.py``
+    Jacobi inversion: effective divisors in the classes of J(ℚ)
 
 ``torsion.py``
     the torsion subgroup of J(ℚ), and its subgroup of cuspidal divisors
