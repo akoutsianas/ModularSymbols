@@ -324,13 +324,18 @@ def test_independence():
 
 def test_not_implemented(monkeypatch):
     # newforms of rank two, or with a character
-    f = D10._cuspidal_symbols().decomposition()[0].newform()
-    monkeypatch.setattr(type(f), "analytic_rank", lambda self: 2)
+    def set_analytic_rank(G, r):
+        # Equal groups share their newforms, and analytic_rank is a cached method, so an earlier
+        # test may have stored the rank on a newform; a patch of the class would not change it.
+        for A in G._cuspidal_symbols().decomposition():
+            monkeypatch.setattr(A.newform(), "analytic_rank", lambda: r)
+    set_analytic_rank(Gamma_sp_plus(11), 2)
     with pytest.raises(NotImplementedError):
         MordellWeilGroup(Gamma_sp_plus(11)).rank()
-    monkeypatch.setattr(type(f), "analytic_rank", lambda self: 1)
+    set_analytic_rank(GammaG(Gamma1(13)), 1)
     with pytest.raises(NotImplementedError):
         MordellWeilGroup(GammaG(Gamma1(13))).rank()
+    set_analytic_rank(Gamma_sp_plus(11), 1)
     assert MordellWeilGroup(Gamma_sp_plus(11)).rank() == 2
 
 
