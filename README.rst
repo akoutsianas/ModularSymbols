@@ -29,6 +29,10 @@ modulo N is in G. The package computes
 - Jacobi inversion, which finds the effective divisor of degree g in a class of J(ℚ) plus a
   base divisor, with points of any degree, and the points H of J(ℚ) with nH = D;
 
+- the rational functions with given divisors, which prove the relations between divisors and
+  the results of Jacobi inversion, and the coordinates of divisor classes in terms of
+  generators of a subgroup of J(ℚ);
+
 - local expansions of the holomorphic differentials at points, their p-adic integrals in
   residue discs, the bounds of Chabauty, Coleman and Strassmann for the numbers of rational
   points in residue discs, and the Mordell–Weil sieve;
@@ -1592,6 +1596,73 @@ whose points have a large height needs a larger precision. A precision of 100 bi
 for points of small degree and height.
 
 
+Principal divisors and coordinates
+----------------------------------
+
+A divisor D of degree zero over ℚ is principal if it is the divisor of a rational function f.
+The method ``rational_function`` computes f exactly, as a quotient of two forms of the same
+degree in the coordinates of the model, or it returns ``None`` if D is not principal. It uses
+the Riemann–Roch spaces of the model: the forms of degree n that vanish on an effective divisor
+are the kernel of a linear map over ℚ to the coefficients of local expansions, and one colon
+ideal gives the forms that vanish on the residual divisor. So the result is proved. The seven
+rational points of X_ns⁺(13) satisfy three relations in J(ℚ). One of them is the divisor of
+x₀²/(x₁x₂ - x₂²), and the difference of two rational points is not principal::
+
+    sage: G = Gamma_ns_plus(13)
+    sage: points = [[1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [-1, 1, 0], [1, 0, 0], [2/3, 1, 1]]
+    sage: D = [(1, points[1]), (4, points[3]), (-1, points[4]), (-2, points[5]), (-1, points[6]),
+    ....:      (-1, points[0])]
+    sage: G.rational_function(D)
+    x0^2/(x1*x2 - x2^2)
+    sage: G.rational_function([(1, points[1]), (-1, points[0])]) is None
+    True
+
+With the option ``proof=True``, the methods ``relations``, ``effective_divisor`` and
+``division_points`` of the Abel–Jacobi map prove their results with ``rational_function``. So
+the relations between the rational points of X_ns⁺(13), and the point of degree three in the
+class of E + T + 3∞ on X₀(43), become theorems::
+
+    sage: A = G.abel_jacobi_map()
+    sage: A.relations([[(1, P), (-1, points[0])] for P in points[1:]], proof=True)
+    [ 1  0  4 -1 -2 -1]
+    [ 0  1  2 -1 -1  0]
+    [ 0  0 11 -3 -6 -2]
+    sage: G = GammaG(Gamma0(43))
+    sage: E, = G.mordell_weil_subgroup(); (_, T), = G.mordell_weil_torsion()
+    sage: A = G.abel_jacobi_map(100)
+    sage: A.effective_divisor(E + T, proof=True)
+    {(-1/172*a^2 + 11/172*a - 19/86 : 3/215*a^2 + 2/43*a - 3/43 : 1) | a^3 - a^2 + 100*a + 380 = 0}
+
+It is still not proved that the relations generate all relations, that the effective divisor
+is not special, and that ``division_points`` finds all divisors.
+
+The method ``mordell_weil_coordinates`` writes the class of a divisor D in terms of
+generators D_i of a subgroup of J(ℚ), by default those of ``mordell_weil_subgroup`` and
+``mordell_weil_torsion``. It returns the least integer k > 0 and integers a_i such that kD is
+equivalent to ∑ a_i D_i, so k = 1 if the class of D is in the subgroup. The coefficients are
+reduced by the relations between the generators; for example, the coefficient of T is in
+{0, …, 6}. On X₀(43), the difference of the rational point (-3/2 : 1 : 1) and the cusp 0 is
+E + T, and E is not in the subgroup that 2E and T generate::
+
+    sage: A.mordell_weil_coordinates([(1, [-3/2, 1, 1]), (-1, Cusp(0))], proof=True)
+    (1, (1, 1))
+    sage: A.mordell_weil_coordinates(E, [2*E, T])
+    (2, (1, 0))
+
+On X_sp⁺(11), the coordinates of P - ∞ in terms of E and T, for the five rational points P
+other than ∞ = (1 : -1 : 0)::
+
+    sage: G = Gamma_sp_plus(11)
+    sage: E, = G.mordell_weil_subgroup(); (_, T), = G.mordell_weil_torsion()
+    sage: A = G.abel_jacobi_map()
+    sage: points = [[1, 0, 0], [0, -1, 1], [0, 0, 1], [1, -3, 1], [1, -1, 1]]
+    sage: [A.mordell_weil_coordinates([(1, P), (-1, [1, -1, 0])], proof=True) for P in points]
+    [(1, (-1, 4)), (1, (0, 1)), (1, (-1, 3)), (1, (1, 0)), (1, (-2, 4))]
+
+So (0 : -1 : 1) - ∞ is equivalent to T, as `Jacobi inversion`_ found, and (1 : -3 : 1) - ∞
+is E.
+
+
 Use cases
 ---------
 
@@ -1901,12 +1972,13 @@ What you should know
 - The Abel–Jacobi map finds a point of the model among the points above its j-invariant by
   comparing their coordinates numerically, and it finds relations with LLL. So its relations
   are not proved, and a relation with large coefficients can be missed; then a larger
-  precision helps. The methods ``mordell_weil_torsion`` and ``is_mordell_weil_saturated``
-  give proofs.
+  precision helps. The option ``proof=True`` proves the relations that it finds, with the
+  method ``rational_function``, which is exact. The methods ``mordell_weil_torsion`` and
+  ``is_mordell_weil_saturated`` give proofs too.
 
 - Jacobi inversion is numerical too. The points of the divisors that ``effective_divisor``
-  and ``division_points`` return are proved to lie on the model, but not that their classes
-  are the right ones, and ``division_points`` can miss a divisor whose points have a large
+  and ``division_points`` return are proved to lie on the model, and their classes are proved
+  with ``proof=True``. But ``division_points`` can miss a divisor whose points have a large
   height. The effective divisor must not be special; then another base divisor can help.
 
 - The method ``rational_points`` searches on the model of ``canonical_model`` or
@@ -1981,6 +2053,10 @@ The Jacobi inversion must give back the points of random divisors, and the expec
 divisors in the classes of known divisors, with multiple points, cusps, elliptic points and
 points of degrees two and three. Their images must be the images of the classes, also for
 another base divisor, and the halves of the torsion are compared with its multiples.
+A divisor must be principal if and only if its image under the Abel–Jacobi map is zero, and
+the function that ``rational_function`` returns must have the given orders at the points of the
+divisor, by its local expansions. The proofs must pass for the results of the Abel–Jacobi map,
+the cusps must give the right closed points, and the Mordell–Weil coordinates must be additive.
 
 
 Files
@@ -2038,6 +2114,9 @@ Files
 
 ``jacobi_inversion.py``
     Jacobi inversion: effective divisors in the classes of J(ℚ)
+
+``riemann_roch.py``
+    principal divisors: the rational functions with given divisors
 
 ``torsion.py``
     the torsion subgroup of J(ℚ), and its subgroup of cuspidal divisors

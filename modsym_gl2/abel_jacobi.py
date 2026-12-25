@@ -545,7 +545,7 @@ class AbelJacobiMap(SageObject):
         x, = self._coordinates([D])
         return x.change_ring(RealField(self._prec))
 
-    def relations(self, divisors):
+    def relations(self, divisors, proof=False):
         r"""
         Return the relations between the images of some divisors in the Jacobian.
 
@@ -553,15 +553,21 @@ class AbelJacobiMap(SageObject):
 
         - ``divisors`` -- a list of divisors, see :meth:`__call__`
 
+        - ``proof`` -- boolean (default: ``False``); whether the relations are proved
+
         OUTPUT: an integral matrix in Hermite normal form, with one column for each divisor.
         Its rows are a basis of the lattice of the vectors `a` such that `\sum_i a_i D_i` is
         mapped to zero in `J(\CC)`, as far as LLL finds them. The relations are found
-        numerically, so they are not proved. A relation can be missing if its coefficients
-        are large; then a larger precision helps.
+        numerically. A relation can be missing if its coefficients are large; then a larger
+        precision helps.
 
         If the divisors have degree zero, then by the theorem of Abel and Jacobi, the
         relations are the vectors `a` such that `\sum_i a_i D_i` is the divisor of a rational
-        function.
+        function. If ``proof`` is ``True``, then this function is computed for each row, with
+        :meth:`~modsym_gl2.group.GammaG_class.rational_function`, so the rows are proved to be
+        relations; an error is raised if one of them is not a relation. The points of the
+        divisors must then be points of the model or cusps. It is not proved that the rows
+        generate all relations.
 
         EXAMPLES:
 
@@ -579,13 +585,29 @@ class AbelJacobiMap(SageObject):
             [0 5 0]
             [0 0 5]
 
+        The difference of the two cusps of `X_0(43)` has order seven. This is proved with
+        ``proof=True``::
+
+            sage: A = GammaG(Gamma0(43)).abel_jacobi_map()
+            sage: A.relations([[(1, Cusp(0)), (-1, Infinity)]], proof=True)
+            [7]
+
         TESTS::
 
             sage: A.relations([])
             []
+            sage: A.relations([Cusp(0)], proof=True)
+            Traceback (most recent call last):
+            ...
+            ValueError: the divisors must have degree zero
         """
         divisors = list(divisors)
         m, n = len(divisors), 2 * self._genus
+        if proof:
+            for D in divisors:
+                self._closed_divisor(D)
+            if any(self._degree(D) for D in divisors):
+                raise ValueError("the divisors must have degree zero")
         if not m:
             return matrix(ZZ, 0, 0)
         X = self._coordinates(divisors)
@@ -595,7 +617,12 @@ class AbelJacobiMap(SageObject):
                               [zero_matrix(ZZ, n, m), scale * identity_matrix(ZZ, n)]], subdivide=False)
         bound = ZZ(2)**(p * n // (2 * (m + n)))
         rows = [r[:m] for r in B.LLL().rows() if max(abs(c) for c in r) < bound]
-        return matrix(ZZ, len(rows), m, rows).echelon_form()
+        M = matrix(ZZ, len(rows), m, rows).echelon_form()
+        if proof:
+            for row in M.rows():
+                self._prove(sum(([(a * k, P) for k, P in self._divisor(D)] for a, D in zip(row, divisors)), []),
+                            f"the relation {row} is not proved, a larger precision may help")
+        return M
 
     ###########################################################################
     # Jacobi inversion
@@ -677,7 +704,7 @@ class AbelJacobiMap(SageObject):
             return t[0], [(round(float(x.real()), 8), round(float(x.imag()), 8)) for x in t[1]]
         return sorted(result, key=key)
 
-    def effective_divisor(self, D, base=None):
+    def effective_divisor(self, D, base=None, proof=False):
         r"""
         Return the effective divisor of degree `g` over `\QQ` in the class of a divisor plus a
         base divisor.
@@ -692,12 +719,17 @@ class AbelJacobiMap(SageObject):
         - ``base`` -- an effective divisor `B` of degree `g` over `\QQ` (default: `g \infty`,
           if the cusp `\infty` is a rational point)
 
+        - ``proof`` -- boolean (default: ``False``); whether it is proved that `F - B` is
+          equivalent to `D`. Then `D` must be a divisor whose points are points of the model or
+          cusps.
+
         OUTPUT: the divisor `F` such that `F - B` and `D` have the same image in `J(\CC)`, as a
         formal sum of closed points with positive coefficients, see
         :meth:`~modsym_gl2.group.GammaG_class.heegner_points`. It is proved that the points are
-        on the model, but the equation of the images is only checked numerically. An error is
-        raised if `F` is special, since then it is not unique, or if its points are not
-        recognized; then a larger precision can help.
+        on the model. That `F - B` is equivalent to `D` is checked numerically, or proved with
+        :meth:`~modsym_gl2.group.GammaG_class.rational_function` if ``proof`` is ``True``. An
+        error is raised if `F` is special, since then it is not unique, or if its points are
+        not recognized; then a larger precision can help.
 
         A precision of `100` bits is enough for points of small degree and height.
 
@@ -716,8 +748,12 @@ class AbelJacobiMap(SageObject):
             sage: [A.effective_divisor(k*T) for k in range(1, 5)]
             [(0 : -1 : 1) + (1 : -1 : 0), 2*(0 : -1 : 1), (0 : 0 : 1) + (1 : -3 : 1), (1 : 0 : 0) + (1 : -3 : 1)]
 
-        So `T` is equivalent to `(0 : -1 : 1) - \infty`. A point that is not the image of a
-        divisor over `\QQ`::
+        So `T` is equivalent to `(0 : -1 : 1) - \infty`. This is proved with ``proof=True``::
+
+            sage: A.effective_divisor(T, proof=True)
+            (0 : -1 : 1) + (1 : -1 : 0)
+
+        A point that is not the image of a divisor over `\QQ`::
 
             sage: A.effective_divisor(vector([0.1, 0.2]))
             Traceback (most recent call last):
@@ -731,10 +767,19 @@ class AbelJacobiMap(SageObject):
             Traceback (most recent call last):
             ...
             ValueError: the cusp at infinity is not a rational point, so a base divisor over QQ must be given
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map(100)
+            sage: A.effective_divisor(vector([0.1, 0.2]), proof=True)
+            Traceback (most recent call last):
+            ...
+            ValueError: a proof needs a divisor, not a point of C^g
         """
         from .jacobi_inversion import _invert, _is_special, _recognize
         if base is None and self._heegner._cusp_points()[0].degree() != 1:
             raise ValueError("the cusp at infinity is not a rational point, so a base divisor over QQ must be given")
+        if proof:
+            if isinstance(D, FreeModuleElement):
+                raise ValueError("a proof needs a divisor, not a point of C^g")
+            self._closed_divisor(D)
         X, divisor = _invert(self, self._target(D, base))
         if _is_special(X, divisor):
             raise ValueError("the divisor is special, so it is not unique")
@@ -742,9 +787,13 @@ class AbelJacobiMap(SageObject):
         if result is None:
             raise ValueError("the points of the divisor could not be recognized over QQ, it may not be defined "
                              "over QQ, or a larger precision is needed")
-        return FormalSum([(m, P) for m, P in result])
+        F = FormalSum([(m, P) for m, P in result])
+        if proof:
+            self._prove(list(F) + [(-n, P) for n, P in self._base(base)] + [(-n, P) for n, P in self._divisor(D)],
+                        "the divisor is not proved to be equivalent, a larger precision may help")
+        return F
 
-    def division_points(self, D, n, base=None):
+    def division_points(self, D, n, base=None, proof=False):
         r"""
         Return the divisors over `\QQ` whose classes divide the class of a divisor, numerically.
 
@@ -757,6 +806,10 @@ class AbelJacobiMap(SageObject):
 
         - ``base`` -- an effective divisor `B` of degree `g` over `\QQ` (default: `g \infty`,
           if the cusp `\infty` is a rational point)
+
+        - ``proof`` -- boolean (default: ``False``); whether it is proved that the divisors in
+          the result have this property, see :meth:`effective_divisor`. It is never proved
+          that no divisor is missing.
 
         OUTPUT: the list of the effective divisors `F` of degree `g` over `\QQ` such that `n (F
         - B)` is equivalent to `D`, as in :meth:`effective_divisor`. So the classes of `F - B`
@@ -782,7 +835,7 @@ class AbelJacobiMap(SageObject):
             (1 : -3 : 1) - (1 : -1 : 0)
             sage: (_, T), = G.mordell_weil_torsion()
             sage: A = G.abel_jacobi_map(100)
-            sage: A.division_points(T, 2)
+            sage: A.division_points(T, 2, proof=True)
             [(0 : 0 : 1) + (1 : -3 : 1)]
 
         But `E` is not twice a point of `J(\QQ)`, and `J(\QQ)` has no points of order two. So
@@ -802,11 +855,16 @@ class AbelJacobiMap(SageObject):
         n = ZZ(n)
         if n <= 0:
             raise ValueError("n must be a positive integer")
+        if proof:
+            if isinstance(D, FreeModuleElement):
+                raise ValueError("a proof needs a divisor, not a point of C^g")
+            self._closed_divisor(D)
         if base is None and self._heegner._cusp_points()[0].degree() != 1:
             raise ValueError("the cusp at infinity is not a rational point, so a base divisor over QQ must be given")
         g = self._genus
         z = self._target(D, None)
         b = self._target(vector(z.base_ring(), g), base)
+        B = [(-n * k, P) for k, P in self._base(base)] + [(-k, P) for k, P in self._divisor(D)]
         P = self._group.period_matrix(self._bits)
         tm = verbose(f"inverting the Abel-Jacobi map at {n**(2*g)} points")
         result = []
@@ -816,9 +874,242 @@ class AbelJacobiMap(SageObject):
                 raise ValueError("one of the divisors is special, so it is not unique; another base divisor can help")
             points = _recognize(X, divisor, self._prec)
             if points is not None:
-                result.append(FormalSum(points))
+                F = FormalSum(points)
+                if proof:
+                    self._prove([(n * k, P) for k, P in F] + B,
+                                f"the divisor {F} is not proved to be a division point, a larger precision may help")
+                result.append(F)
         verbose(f"found {plural(len(result), 'divisor')} over QQ", tm)
         return result
+
+    def mordell_weil_coordinates(self, D, generators=None, proof=False):
+        r"""
+        Return the coordinates of the class of a divisor in terms of generators of a subgroup
+        of `J(\QQ)`.
+
+        INPUT:
+
+        - ``D`` -- a divisor of degree zero over `\QQ`, see :meth:`__call__`
+
+        - ``generators`` -- a list of divisors of degree zero over `\QQ` (default: the
+          divisors of :meth:`~modsym_gl2.group.GammaG_class.mordell_weil_subgroup`, followed by
+          those of :meth:`~modsym_gl2.group.GammaG_class.mordell_weil_torsion`)
+
+        - ``proof`` -- boolean (default: ``False``); whether the result is proved, with
+          :meth:`~modsym_gl2.group.GammaG_class.rational_function`. Then the points of the
+          divisors must be points of the model or cusps.
+
+        OUTPUT: a pair `(k, a)` of a positive integer `k` and an integral vector `a`, such that
+        `k D` is equivalent to `\sum_i a_i D_i`, where `D_i` are the generators, or ``None`` if
+        no multiple of `D` is in the subgroup. The integer `k` is the least possible, so `k =
+        1` if the class of `D` is in the subgroup. The vector `a` is unique up to the
+        relations between the generators. We reduce it with the Hermite normal form of these
+        relations; for example, the coefficient of a generator of order `n` that is
+        independent of the others is in `\{0, \ldots, n - 1\}`.
+
+        The relations are found with :meth:`relations`, numerically, unless ``proof`` is
+        ``True``. Then it is proved that `k D` is equivalent to `\sum_i a_i D_i`, but not that
+        `k` is the least possible.
+
+        EXAMPLES:
+
+        The Jacobian of `X_0(43)`. The subgroup of `J(\QQ)` that is generated by `E` and `T`
+        has finite index, and `T` has order seven. The class of the difference of the rational
+        point `(-3/2 : 1 : 1)` and the cusp `0 = (0 : 0 : 1)` is `E + T`::
+
+            sage: from modsym_gl2.all import *
+            sage: G = GammaG(Gamma0(43))
+            sage: E, = G.mordell_weil_subgroup(); E
+            (-3/2 : 1 : 1) - (0 : 1 : 0)
+            sage: (_, T), = G.mordell_weil_torsion(); T
+            (0 : 1 : 0) - (0 : 0 : 1)
+            sage: A = G.abel_jacobi_map()
+            sage: A.mordell_weil_coordinates([(1, [-3/2, 1, 1]), (-1, Cusp(0))], proof=True)
+            (1, (1, 1))
+            sage: A.mordell_weil_coordinates([(1, Infinity), (-1, Cusp(0))])
+            (1, (0, 1))
+
+        The class of `T` is `6` times the class of `6 T`, since `36 = 1 + 5 \cdot 7`. The class
+        of `E` is not in the subgroup that is generated by `2 E` and `T`, but twice the class
+        is::
+
+            sage: A.mordell_weil_coordinates(T, [E, 6*T])
+            (1, (0, 6))
+            sage: A.mordell_weil_coordinates(E, [2*E, T], proof=True)
+            (2, (1, 0))
+
+        The curve `X_{\mathrm{sp}}^+(11)` has six rational points. The class of `E` in terms
+        of the differences of the other five points and `(1 : 0 : 0)`::
+
+            sage: G = Gamma_sp_plus(11)
+            sage: E, = G.mordell_weil_subgroup(); E
+            (1 : -3 : 1) - (1 : -1 : 0)
+            sage: points = [[1, -1, 0], [0, -1, 1], [0, 0, 1], [1, -3, 1], [1, -1, 1]]
+            sage: generators = [[(1, P), (-1, [1, 0, 0])] for P in points]
+            sage: A = G.abel_jacobi_map()
+            sage: A.relations(generators)
+            [ 1  0  0  4  9]
+            [ 0  1  0  3  7]
+            [ 0  0  1  1  2]
+            [ 0  0  0  5 10]
+            sage: A.mordell_weil_coordinates(E, generators, proof=True)
+            (1, (0, 0, 0, 0, -1))
+
+        So `E` is equivalent to `(1 : 0 : 0) - (1 : -1 : 1)`. The coefficients of the first four
+        generators are reduced by the relations, and the last one is not.
+
+        TESTS::
+
+            sage: A.mordell_weil_coordinates(E, []) is None
+            True
+        """
+        if generators is None:
+            G = self._group
+            generators = list(G.mordell_weil_subgroup()) + [T for _, T in G.mordell_weil_torsion()]
+        generators = list(generators)
+        if proof:
+            for E in [D] + generators:
+                self._closed_divisor(E)
+        M = self.relations([D] + generators)
+        if not M.nrows() or not M[0, 0]:
+            return None
+        k = M[0, 0]
+        a = -M[0][1:]
+        for row in M.rows()[1:]:
+            c = next(i for i, x in enumerate(row) if x)
+            a -= (a[c - 1] // row[c]) * row[1:]
+        if proof:
+            terms = [(k * n, P) for n, P in self._divisor(D)]
+            for b, E in zip(a, generators):
+                terms += [(-b * n, P) for n, P in self._divisor(E)]
+            self._prove(terms, "the coordinates are not proved, a larger precision may help")
+        return k, a
+
+    def _base(self, base):
+        r"""
+        Return the base divisor of :meth:`effective_divisor` as a list of pairs `(n, P)`.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: A._base(None), A._base([0, 0, 1])
+            ([(2, (1 : -1 : 0))], [(1, [0, 0, 1])])
+        """
+        if base is None:
+            return [(ZZ(self._genus), self._heegner._cusp_points()[0])]
+        return self._divisor(base)
+
+    def _degree(self, D):
+        r"""
+        Return the degree of a divisor.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: A = Gamma_ns_plus(13).abel_jacobi_map()
+            sage: P, = Gamma_ns_plus(13).heegner_points(-15)
+            sage: A._degree([(2, P), (-1, Cusp(0)), (1, CC(0, 1))])
+            4
+        """
+        from .heegner import ClosedPoint
+        degree = 0
+        for n, P in self._divisor(D):
+            if isinstance(P, (ClosedPoint, SchemeMorphism_point, list, tuple)):
+                degree += n * self._group._mordell_weil()._closed_point(P).degree()
+            else:
+                degree += n
+        return degree
+
+    def _closed_divisor(self, D):
+        r"""
+        Return a divisor whose points are points of the model or cusps as a list of pairs
+        `(n, P)` of an integer and a closed point.
+
+        EXAMPLES:
+
+        The cusps `0` and `\infty` of `X_0(43)`::
+
+            sage: from modsym_gl2.all import *
+            sage: A = GammaG(Gamma0(43)).abel_jacobi_map()
+            sage: A._closed_divisor([(2, Cusp(0)), (-1, Infinity), (1, [-3/2, 1, 1])])
+            [(2, (0 : 0 : 1)), (-1, (0 : 1 : 0)), (1, (-3/2 : 1 : 1))]
+            sage: A._closed_divisor(CC(0, 1))
+            Traceback (most recent call last):
+            ...
+            TypeError: a proof needs points of the model or cusps, not points of the upper half plane
+        """
+        from .heegner import ClosedPoint
+        result = []
+        for n, P in self._divisor(D):
+            if isinstance(P, (ClosedPoint, SchemeMorphism_point, list, tuple)):
+                result.append((n, self._group._mordell_weil()._closed_point(P)))
+            elif P is infinity or isinstance(P, (Cusp, int, Integer, Rational)):
+                c = Cusp(P)
+                result.append((n, self._cusp_point(int(c.numerator()), int(c.denominator()))))
+            else:
+                raise TypeError("a proof needs points of the model or cusps, not points of the upper half plane")
+        return result
+
+    def _cusp_point(self, a, c):
+        r"""
+        Return the closed point of the model that contains a cusp.
+
+        INPUT:
+
+        - ``a``, ``c`` -- coprime integers; the cusp `a/c`
+
+        EXAMPLES:
+
+        The group `\Gamma_{\mathrm{sp}}^+(11)` contains `\left(\begin{smallmatrix} 0 & -1
+        \\ 1 & 0 \end{smallmatrix}\right)`, so the cusps `0` and `\infty` are the same point.
+        The other cusps form one closed point of degree five::
+
+            sage: from modsym_gl2.all import *
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: A._cusp_point(1, 0), A._cusp_point(0, 1)
+            ((1 : -1 : 0), (1 : -1 : 0))
+            sage: A._cusp_point(1, 2).degree()
+            5
+        """
+        from sage.arith.misc import xgcd
+        _, u, v = xgcd(a, c)
+        k, d, _ = self._cosets[self._coset((a, -v, c, u))]
+        bits = MATCHING_BITS
+        C = ComplexField(bits)
+        P = self._cusp_coordinates(k, d, C)
+        candidates = []
+        for Q in self._heegner._cusp_points():
+            K = Q.field()
+            for sigma in ([C.coerce_map_from(QQ)] if K is QQ else K.embeddings(C)):
+                candidates.append((self._distance(P, [sigma(x) for x in Q.coordinates()]), Q))
+        distance, Q = min(candidates, key=lambda t: t[0])
+        if not distance < 2.0**(-bits // 2):
+            raise ArithmeticError("the cusp could not be found on the model")
+        return Q
+
+    def _prove(self, D, message):
+        r"""
+        Prove that a divisor is principal, or raise an error.
+
+        INPUT:
+
+        - ``D`` -- a divisor whose points are points of the model or cusps
+
+        - ``message`` -- string; the message of the error
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: A = GammaG(Gamma0(43)).abel_jacobi_map()
+            sage: A._prove([(7, Cusp(0)), (-7, Infinity)], "no")
+            sage: A._prove([(1, Cusp(0)), (-1, Infinity)], "not principal")
+            Traceback (most recent call last):
+            ...
+            ArithmeticError: not principal
+        """
+        if self._group.rational_function(self._closed_divisor(D)) is None:
+            raise ArithmeticError(message)
 
     def _target(self, z, base):
         r"""

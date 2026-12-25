@@ -3001,6 +3001,74 @@ class GammaG_class(CongruenceSubgroupBase):
         """
         return self._torsion().gens()
 
+    @cached_method
+    def _principal_divisors(self):
+        r"""
+        Return the object that computes the functions with given divisors.
+
+        EXAMPLES::
+
+            sage: from modsym_gl2.all import *
+            sage: Gamma_ns_plus(13)._principal_divisors()
+            Principal divisors on the modular curve of Congruence Subgroup Gamma_ns+(13)
+        """
+        from .riemann_roch import PrincipalDivisors
+        return PrincipalDivisors(self)
+
+    def rational_function(self, D):
+        r"""
+        Return a rational function on the model of the modular curve `X_G` whose divisor is
+        ``D``, or ``None`` if ``D`` is not principal.
+
+        The determinants of `G` must be all units, and the genus must be at least two. See
+        :mod:`modsym_gl2.riemann_roch`. The result is proved.
+
+        INPUT:
+
+        - ``D`` -- a divisor of degree zero: a formal sum of points, or a list of pairs `(n, P)`
+          of an integer `n` and a point `P`, or a point. A point is a closed point, a point of
+          the model over a number field, or the list of its coordinates, see
+          :meth:`mordell_weil_subgroup`.
+
+        OUTPUT: a quotient `a/b` of two forms of the same degree in the coordinates of the
+        model, such that the divisor of the function `a/b` is ``D``, or ``None``. The degree is
+        the least possible, and the coefficients of `a` and `b` are coprime integers. If the
+        model is hyperelliptic, then the coordinates `x, y, z` have the weights `1, g + 1, 1`.
+
+        So the class of ``D`` in `J(\QQ)` is zero if and only if the result is not ``None``.
+        This proves the relations that :meth:`~modsym_gl2.abel_jacobi.AbelJacobiMap.relations`
+        finds numerically.
+
+        EXAMPLES:
+
+        The seven rational points of `X_{\mathrm{ns}}^+(13)` satisfy three relations in
+        `J(\QQ)`. One of them is the divisor of the following function::
+
+            sage: from modsym_gl2.all import *
+            sage: G = Gamma_ns_plus(13)
+            sage: points = [[1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [-1, 1, 0], [1, 0, 0], [2/3, 1, 1]]
+            sage: D = [(1, points[1]), (4, points[3]), (-1, points[4]), (-2, points[5]), (-1, points[6]),
+            ....:      (-1, points[0])]
+            sage: G.rational_function(D)
+            x0^2/(x1*x2 - x2^2)
+
+        The torsion subgroup of the Jacobian of `X_{\mathrm{sp}}^+(11)` has order five::
+
+            sage: G = Gamma_sp_plus(11)
+            sage: (n, T), = G.mordell_weil_torsion(); n
+            5
+            sage: G.rational_function(T) is None
+            True
+            sage: f = G.rational_function(5*T); f.numerator().degree()
+            14
+
+        TESTS::
+
+            sage: G.rational_function([])
+            1
+        """
+        return self._principal_divisors().rational_function(D)
+
     def is_mordell_weil_saturated(self, ell, divisors=None, rank=None):
         r"""
         Return whether it is proved that a prime number `\ell` does not divide the index
