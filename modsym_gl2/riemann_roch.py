@@ -389,7 +389,8 @@ class PrincipalDivisors(SageObject):
         blocks = []
         for P, m in E:
             x = self._local_coordinates(P, m)
-            K = P.field()
+            # the series can belong to an equal point whose field has another generator
+            K = x[0].base_ring()
             powers = [[s.parent().one().add_bigoh(m)] for s in x]
             for i, s in enumerate(x):
                 for _ in range(n // self._weights[i]):

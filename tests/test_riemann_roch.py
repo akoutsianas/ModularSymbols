@@ -12,9 +12,11 @@ points. Wrong arguments must raise errors.
 from functools import cache
 
 import pytest
-from sage.all import ZZ, Cusp, Gamma0, Infinity, vector
+from sage.all import QQ, ZZ, Cusp, Gamma0, Infinity, NumberField, PolynomialRing, vector
 
 from modsym_gl2.all import Gamma_ns_plus, Gamma_sp_plus, GammaG
+from modsym_gl2.heegner import ClosedPoint
+from modsym_gl2.riemann_roch import PrincipalDivisors
 
 SP11, NS13, X37, X43 = Gamma_sp_plus(11), Gamma_ns_plus(13), GammaG(Gamma0(37)), GammaG(Gamma0(43))
 D10 = GammaG(11, [[4, 0, 0, 3], [0, 1, 1, 0], [2, 0, 0, 2]])
@@ -99,7 +101,9 @@ def test_rational_function(G, divisor, principal):
 def test_function_forms():
     "The function is a quotient of primitive integral forms of the same degree, of the least degree."
     f = NS13.rational_function(CASES[8][1]())
-    assert f == NS13._principal_divisors().ring().fraction_field()('x0^2/(x1*x2 - x2^2)')
+    expected = NS13._principal_divisors().ring().fraction_field()('x0^2/(x1*x2 - x2^2)')
+    # the function is unique up to a constant, and the sign depends on LLL
+    assert f in (expected, -expected)
     a, b = f.numerator(), f.denominator()
     assert a.is_homogeneous() and b.is_homogeneous() and a.degree() == b.degree() == 2
     f = SP11.rational_function(CASES[5][1]())
@@ -196,6 +200,50 @@ def test_coordinates_are_additive():
     k, a = A.mordell_weil_coordinates(divisors[0] + divisors[1], generators, proof=True)
     b = coordinates[0][1] + coordinates[1][1]
     assert k == 1 and a[0] == b[0] and (a[1] - b[1]) % n == 0
+
+
+def test_cusps_must_be_rational():
+    "A cusp that is not a rational point is one point of a closed point, so a proof would be about another divisor."
+    A = abel_jacobi(SP11)
+    D = [(1, Cusp(1/2)), (-1, Cusp(1/3))]
+    # the two cusps are conjugate, so the closed points cancel, but their difference has finite order
+    assert A.relations([D]).nrows() == 1
+    with pytest.raises(ValueError, match="not a rational point"):
+        A.relations([D], proof=True)
+    with pytest.raises(ValueError, match="not a rational point"):
+        A.mordell_weil_coordinates(D, [], proof=True)
+    with pytest.raises(ValueError, match="not a rational point"):
+        A.effective_divisor(D, proof=True)
+
+
+def test_equal_closed_points_in_other_fields():
+    "The cached local coordinates must not depend on the presentation of the field of a point."
+    (_, T), = torsion(SP11)
+    D = multiple(5, T)
+    P, = [R for n, R in T if n < 0]
+    K = P.field()
+    # the same field with the generator b = a + 1; Sage knows no map between the two fields
+    L = NumberField(K.defining_polynomial()(PolynomialRing(QQ, 'x').gen() - 1), 'b')
+    phi = K.hom([L.gen() - 1])
+    Q = ClosedPoint(P.curve(), [phi(c) for c in P.coordinates()], 0, L)
+    assert P == Q and hash(P) == hash(Q) and P.field() != Q.field()
+    D2 = [(n, Q if R == P else R) for n, R in D]
+    for first, second in [(D, D2), (D2, D)]:
+        principal = PrincipalDivisors(SP11)
+        f, g = principal.rational_function(first), principal.rational_function(second)
+        assert f is not None and g is not None
+        # the two functions have the same divisor, so they differ by a constant
+        r1 = (f.numerator() * g.denominator()).reduce(principal._groebner)
+        r2 = (g.numerator() * f.denominator()).reduce(principal._groebner)
+        assert r1 != 0 and r1 * r2.lc() == r2 * r1.lc()
+
+
+def test_coordinates_need_degree_zero():
+    A = abel_jacobi(X43)
+    with pytest.raises(ValueError, match="degree zero"):
+        A.mordell_weil_coordinates(Cusp(0))
+    with pytest.raises(ValueError, match="degree zero"):
+        A.mordell_weil_coordinates([(1, Infinity), (-1, Cusp(0))], [Cusp(0)])
 
 
 def test_errors():

@@ -165,6 +165,7 @@ are not proved either.
 from itertools import product
 from math import ceil, log2
 
+from sage.arith.misc import xgcd
 from sage.libs.pari import pari
 from sage.matrix.constructor import block_matrix, identity_matrix, matrix, zero_matrix
 from sage.misc.cachefunc import cached_method
@@ -566,8 +567,10 @@ class AbelJacobiMap(SageObject):
         function. If ``proof`` is ``True``, then this function is computed for each row, with
         :meth:`~modsym_gl2.group.GammaG_class.rational_function`, so the rows are proved to be
         relations; an error is raised if one of them is not a relation. The points of the
-        divisors must then be points of the model or cusps. It is not proved that the rows
-        generate all relations.
+        divisors must then be points of the model, or cusps that are rational points of the
+        model. (A cusp that is not rational is one point of a closed point of degree larger
+        than one, so it is not a divisor over `\QQ`.) It is not proved that the rows generate
+        all relations.
 
         EXAMPLES:
 
@@ -897,7 +900,7 @@ class AbelJacobiMap(SageObject):
 
         - ``proof`` -- boolean (default: ``False``); whether the result is proved, with
           :meth:`~modsym_gl2.group.GammaG_class.rational_function`. Then the points of the
-          divisors must be points of the model or cusps.
+          divisors must be points of the model, or cusps that are rational points of the model.
 
         OUTPUT: a pair `(k, a)` of a positive integer `k` and an integral vector `a`, such that
         `k D` is equivalent to `\sum_i a_i D_i`, where `D_i` are the generators, or ``None`` if
@@ -962,11 +965,19 @@ class AbelJacobiMap(SageObject):
 
             sage: A.mordell_weil_coordinates(E, []) is None
             True
+            sage: A.mordell_weil_coordinates(Cusp(0))
+            Traceback (most recent call last):
+            ...
+            ValueError: the divisors must have degree zero
         """
+        if self._degree(D):
+            raise ValueError("the divisors must have degree zero")
         if generators is None:
             G = self._group
             generators = list(G.mordell_weil_subgroup()) + [T for _, T in G.mordell_weil_torsion()]
         generators = list(generators)
+        if any(self._degree(E) for E in generators):
+            raise ValueError("the divisors must have degree zero")
         if proof:
             for E in [D] + generators:
                 self._closed_divisor(E)
@@ -1023,8 +1034,8 @@ class AbelJacobiMap(SageObject):
 
     def _closed_divisor(self, D):
         r"""
-        Return a divisor whose points are points of the model or cusps as a list of pairs
-        `(n, P)` of an integer and a closed point.
+        Return a divisor whose points are points of the model, or cusps that are rational
+        points of the model, as a list of pairs `(n, P)` of an integer and a closed point.
 
         EXAMPLES:
 
@@ -1038,6 +1049,18 @@ class AbelJacobiMap(SageObject):
             Traceback (most recent call last):
             ...
             TypeError: a proof needs points of the model or cusps, not points of the upper half plane
+
+        On `X_{\mathrm{sp}}^+(11)`, the cusp `1/2` is one of the five conjugate cusps of a closed
+        point of degree five. The image of the cusp under the Abel-Jacobi map is the image of
+        this single point, so it is not the image of a divisor over `\QQ`::
+
+            sage: A = Gamma_sp_plus(11).abel_jacobi_map()
+            sage: A._closed_divisor([(1, Cusp(0))])
+            [(1, (1 : -1 : 0))]
+            sage: A._closed_divisor([(1, Cusp(1/2))])
+            Traceback (most recent call last):
+            ...
+            ValueError: the cusp 1/2 is not a rational point, so it is not a divisor over QQ
         """
         from .heegner import ClosedPoint
         result = []
@@ -1046,7 +1069,10 @@ class AbelJacobiMap(SageObject):
                 result.append((n, self._group._mordell_weil()._closed_point(P)))
             elif P is infinity or isinstance(P, (Cusp, int, Integer, Rational)):
                 c = Cusp(P)
-                result.append((n, self._cusp_point(int(c.numerator()), int(c.denominator()))))
+                Q = self._cusp_point(int(c.numerator()), int(c.denominator()))
+                if Q.degree() != 1:
+                    raise ValueError(f"the cusp {c} is not a rational point, so it is not a divisor over QQ")
+                result.append((n, Q))
             else:
                 raise TypeError("a proof needs points of the model or cusps, not points of the upper half plane")
         return result
@@ -1072,7 +1098,6 @@ class AbelJacobiMap(SageObject):
             sage: A._cusp_point(1, 2).degree()
             5
         """
-        from sage.arith.misc import xgcd
         _, u, v = xgcd(a, c)
         k, d, _ = self._cosets[self._coset((a, -v, c, u))]
         bits = MATCHING_BITS
@@ -1094,7 +1119,7 @@ class AbelJacobiMap(SageObject):
 
         INPUT:
 
-        - ``D`` -- a divisor whose points are points of the model or cusps
+        - ``D`` -- a divisor whose points are points of the model, or rational cusps
 
         - ``message`` -- string; the message of the error
 
